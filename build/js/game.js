@@ -61,19 +61,29 @@ const Game = (() => {
       return
     }
     if (note) note.textContent = 'Drag to rotate'
-    if (preview) { turntable.remove(preview); disposeTree(preview) }
     // Decode neighbouring models one at a time, only once the player has paused on a jet.
     clearTimeout(showPreview.idle)
     const queue = [1, -1, 2, -2].map(d => AIRCRAFT[(AIRCRAFT.indexOf(spec) + d + AIRCRAFT.length) % AIRCRAFT.length].id).filter(x => !Models.ready(x))
     const next = () => { const x = queue.shift(); if (x && previewId === id) showPreview.idle = setTimeout(() => (window.requestIdleCallback || setTimeout)(() => Models.ensure(x).then(next)), 700) }
     next()
-    preview = Models.build(spec, { number: '01' })
-    Models.animate(preview, { pitch: 0, roll: 0, gear: 1 })
-    const R = spec.length * .6 + 1.6
-    disc.scale.set(R, 1, R); glowRing.scale.set(R, R, 1); glowRing2.scale.set(R, R, 1); halo.scale.set(R, R, 1)
-    preview.position.y = spec.gear.h + DISC_H; catcher.position.y = DISC_H + .005; catcher.scale.setScalar(R / 60)
-    preview.traverse(o => { if (o.isMesh) o.castShadow = true })
-    turntable.add(preview); turntable.add(catcher)
+    const nx = Models.build(spec, { number: '01' })
+    Models.animate(nx, { pitch: 0, roll: 0, gear: 1 })
+    nx.position.y = spec.gear.h + DISC_H
+    nx.traverse(o => { if (o.isMesh) o.castShadow = true })
+    const swap = () => {
+      menuScene.remove(nx); nx.position.set(0, spec.gear.h + DISC_H, 0)
+      if (previewId !== id) { disposeTree(nx); return }
+      if (preview) { turntable.remove(preview); disposeTree(preview) }
+      preview = nx
+      const R = spec.length * .6 + 1.6
+      disc.scale.set(R, 1, R); glowRing.scale.set(R, R, 1); glowRing2.scale.set(R, R, 1); halo.scale.set(R, R, 1)
+      catcher.position.y = DISC_H + .005; catcher.scale.setScalar(R / 60)
+      turntable.add(preview); turntable.add(catcher)
+    }
+    // Compile the new jet's shaders in the background (parallel compile where supported) while the
+    // current one keeps turning, then swap: no hitch on selection.
+    if (preview && renderer.compileAsync) { nx.position.set(0, -2000, 0); menuScene.add(nx); renderer.compileAsync(menuScene, menuCam).then(swap, swap) }
+    else swap()
   }
 
   // ---- Resize / quality ----
@@ -659,5 +669,5 @@ const Game = (() => {
   }
 
   function boot() { resize(); requestAnimationFrame(frame) }
-  return { _orbit: (y, p) => { orbit.yaw = y; orbit.pitch = p; orbit.auto = false }, _ils: () => S && computeILS(S.player), _step: dt => { if (S) { step(dt); updateCamera(dt) } }, start, toMenu, pause, resume, boot, showPreview, resize, renderer, get state() { return state }, get session() { return S }, end }
+  return { _orbit: (y, p) => { orbit.yaw = y; orbit.pitch = p; orbit.auto = false }, _ils: () => S && computeILS(S.player), _step: dt => { if (S) { step(dt); updateCamera(dt) } }, start, toMenu, pause, resume, boot, showPreview, resize, renderer, get state() { return state }, get session() { return S }, get _preview() { return preview && preview.userData.spec.id }, get _previewId() { return previewId }, end }
 })()

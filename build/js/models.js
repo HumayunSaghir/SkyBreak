@@ -390,13 +390,15 @@ const Models = (() => {
         if (!b64) return resolve(false)
         delete MODEL_DATA[id]
         // Decode off the main thread's hot path (the browser decodes data: URLs asynchronously).
-        fetch('data:application/octet-stream;base64,' + b64).then(r => r.arrayBuffer()).catch(() => { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer }).then(buf => new GLTFLoader().parse(buf, '', gltf => { try { glbCache[id] = prepareGLB(gltf.scene, AIRCRAFT_BY_ID[id]) } catch (e) { console.warn('model', id, e) } resolve(!!glbCache[id]) }, e => { console.warn('model', id, e); resolve(false) }))
+        fetch('data:application/octet-stream;base64,' + b64).then(r => r.arrayBuffer()).catch(() => { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer }).then(buf => new GLTFLoader().parse(buf, '', gltf => prepareGLB(gltf.scene, AIRCRAFT_BY_ID[id]).then(h => { glbCache[id] = h }, e => console.warn('model', id, e)).then(() => resolve(!!glbCache[id])), e => { console.warn('model', id, e); resolve(false) }))
       }
       if (window.MODEL_DATA && MODEL_DATA[id]) return done()
       const s = document.createElement('script'); s.src = (window.MODEL_BASE || 'models/') + id + '.js'; s.onload = done; s.onerror = () => resolve(false)
       document.head.appendChild(s)
     }))
   }
+  // Types whose nose leg carries two wheels.
+  const TWIN_NOSE = /^(rafale|su57|su35|su30mki|fa18e|f14|f4e|mig29|j20|j35|f35)$/
   const GEAR_RE = /gear|wheel|tire|tyre|strut|oleo|landing|chassis|shassi/i
   const GLASS_RE = /canopy|glass|windshield|windscreen|cockpit_?gl|fonar/i
   // Modelled exhaust flames/plumes: the game draws its own, matched to throttle.
@@ -419,7 +421,7 @@ const Models = (() => {
     })
     if (parts.length < 2) return
     const q = (a, f) => a[min(a.length - 1, floor(a.length * f))]
-    const lim = a => { a.sort((x, y) => x - y); const lo = q(a, .02), hi = q(a, .98), m = (hi - lo) * .25; return [lo - m, hi + m] }
+    const lim = a0 => { const a = Float32Array.from(a0).sort(); const lo = q(a, .02), hi = q(a, .98), m = (hi - lo) * .25; return [lo - m, hi + m] }
     const X = lim(xs), Y = lim(ys), Z = lim(zs)
     for (const p of parts) if (p.n < total * .03 && (p.c.x < X[0] || p.c.x > X[1] || p.c.y < Y[0] || p.c.y > Y[1] || p.c.z < Z[0] || p.c.z > Z[1])) p.o.visible = false
   }
@@ -451,9 +453,12 @@ const Models = (() => {
     const R = new T.Matrix4().makeBasis(xA, yA, zA).transpose()   // world -> aligned
     scene.applyMatrix4(R)
   }
-  function prepareGLB(scene, spec) {
+  // Stages yield to the browser between them, so decoding a model never freezes the menu for long.
+  const breathe = () => new Promise(r => setTimeout(r, 0))
+  async function prepareGLB(scene, spec) {
     scene.traverse(o => { if (STORE_RE.test(o.name || '')) o.visible = false })
     dropStrays(scene)
+    await breathe()
     if (GLB_ALIGN[spec.id]) alignPCA(scene)
     scene.updateMatrixWorld(true)
     // Gather all vertices in model space.
@@ -498,8 +503,11 @@ const Models = (() => {
         for (const m of [].concat(o.material)) { m.userData.shared = true; if (m.isMeshStandardMaterial) { m.envMap = env; m.envMapIntensity = .9; tameAlbedo(m) } }
       }
     })
+    await breathe()
     holder.userData = { gearNames: gear.map(o => o.name), glassNames: glass.map(o => o.name), pts: surfaceSamples(scene, ctr, q, k, -yAxis, -minZ - spec.cgS) }
-    if (!gear.length) holder.userData.gearNames = splitGear(holder, spec, holder.userData.pts)
+    await breathe()
+    if (!gear.length) holder.userData.gearNames = await splitGear(holder, spec, holder.userData.pts)
+    await breathe()
     // Own landing gear: its wheels define the ride height, so physics matches what is drawn.
     if (holder.userData.gearNames.length) {
       holder.updateMatrixWorld(true); let yb = 1e9
@@ -512,7 +520,7 @@ const Models = (() => {
   // Imported models rarely name their landing gear, so find it by shape: wheels are the lowest
   // points; gear = small connected pieces (wheels, struts, doors) hanging below the airframe near
   // them. Those triangles move into per-leg pivots that fold up (nose forward, mains inward).
-  function splitGear(holder, spec, P) {
+  async function splitGear(holder, spec, P) {
     holder.updateMatrixWorld(true)
     const ys = []; for (let i = 1; i < P.length; i += 3) ys.push(P[i]); ys.sort((a, b) => a - b)
     const yMin = ys[floor(ys.length * .0005)], low = yMin + .45 * (0 - yMin)
@@ -532,7 +540,9 @@ const Models = (() => {
     const v = new V3(), meshes = [], pending = []
     holder.traverse(o => { if (o.isMesh && !o.isSkinnedMesh && o.visible) meshes.push(o) })
     let allTri = 0; for (const o of meshes) allTri += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3
+    let tY = performance.now()
     for (const o of meshes) {
+      if (performance.now() - tY > 40) { await breathe(); tY = performance.now() }
       const g = o.geometry, pos = g.attributes.position, idx = g.index ? g.index.array : null
       const nTri = (idx ? idx.length : pos.count) / 3, vi = (t, k) => idx ? idx[t * 3 + k] : t * 3 + k
       const W = new Float32Array(pos.count * 3)
@@ -541,7 +551,7 @@ const Models = (() => {
       const par = new Int32Array(pos.count).map((_, i) => i), find = a => { while (par[a] !== a) a = par[a] = par[par[a]]; return a }
       const uni = (a, b) => { a = find(a); b = find(b); if (a !== b) par[a] = b }
       const seen = new Map()
-      for (let i = 0; i < pos.count; i++) { const key = Math.round(W[i * 3] * 500) + ',' + Math.round(W[i * 3 + 1] * 500) + ',' + Math.round(W[i * 3 + 2] * 500); const j = seen.get(key); if (j === undefined) seen.set(key, i); else uni(i, j) }
+      for (let i = 0; i < pos.count; i++) { const key = (Math.round(W[i * 3] * 500) + 16384) * 1073741824 + (Math.round(W[i * 3 + 1] * 500) + 16384) * 32768 + (Math.round(W[i * 3 + 2] * 500) + 16384); const j = seen.get(key); if (j === undefined) seen.set(key, i); else uni(i, j) }
       for (let t = 0; t < nTri; t++) { uni(vi(t, 0), vi(t, 1)); uni(vi(t, 0), vi(t, 2)) }
       const comp = new Map()
       for (let t = 0; t < nTri; t++) {
@@ -577,12 +587,17 @@ const Models = (() => {
       const pivot = new T.Group(); pivot.name = '__gear' + li
       pivot.position.set(L.x, min(L.top, -.2), L.z)
       pivot.userData.retract = abs(L.x) < .45 ? 'nose' : (L.x > 0 ? 'R' : 'L')
+      // Many models carry short (compressed or simplified) legs: lengthen the strut so the wheels
+      // reach the aircraft's real ride height. Top of the leg stays put, wheels move straight down.
+      let wb = 1e9; for (const { W, t, vi } of L.tris) for (let k = 0; k < 3; k++) wb = min(wb, W[vi(t, k) * 3 + 1])
+      const gap = clamp(spec.gear.h - (-wb), 0, 1.1), top = pivot.position.y, wTop = wb + min(.85, (top - wb) * .5)
+      const stretch = y => gap > .12 ? y - gap * clamp((top - y) / max(.05, top - wTop), 0, 1) : y
       for (const [o, list] of byMesh) {
         const src = o.geometry.attributes, nm = new T.Matrix3().getNormalMatrix(o.matrixWorld)
         const pos = [], nor = [], uv = [], n = new V3()
         for (const { W, t, vi } of list) for (let k = 0; k < 3; k++) {
           const i = vi(t, k)
-          pos.push(W[i * 3] - pivot.position.x, W[i * 3 + 1] - pivot.position.y, W[i * 3 + 2] - pivot.position.z)
+          pos.push(W[i * 3] - pivot.position.x, stretch(W[i * 3 + 1]) - pivot.position.y, W[i * 3 + 2] - pivot.position.z)
           if (src.normal) { n.fromBufferAttribute(src.normal, i).applyMatrix3(nm).normalize(); nor.push(n.x, n.y, n.z) }
           if (src.uv) uv.push(src.uv.getX(i), src.uv.getY(i))
         }
@@ -594,6 +609,8 @@ const Models = (() => {
         const mesh = new T.Mesh(g, o.material); mesh.castShadow = mesh.receiveShadow = true
         pivot.add(mesh)
       }
+      // Positions above are in the aircraft frame; the pivot lives inside the (offset) holder.
+      pivot.position.sub(holder.position)
       holder.add(pivot); names.push(pivot.name)
     })
     return names
@@ -672,7 +689,10 @@ const Models = (() => {
     let ty = 0, tn = 0, tz = 0
     for (let i = 0; i < P.length; i += 3) if (abs(P[i]) > tipX - .4) { ty += P[i + 1]; tz += P[i + 2]; tn++ }
     const tipY = tn ? ty / tn : 0, tipZ = tn ? tz / tn : 0
-    const chordAt = x => {
+    // Results are memoised: every build of this type asks the same questions.
+    const memo = new Map(), memo2 = new Map()
+    const chordAt = x => { const key = x.toFixed(3); if (!memo.has(key)) memo.set(key, chordAt0(x)); return memo.get(key) }
+    const chordAt0 = x => {
       const zs = []
       for (let i = 0; i < P.length; i += 3) { const y = P[i + 1]; if (abs(abs(P[i]) - x) < .18 && y > tipY - 1.6 && y < tipY + .9) zs.push(P[i + 2], y) }
       if (zs.length < 12) return null
@@ -691,7 +711,8 @@ const Models = (() => {
       return { le: best.le, te: best.te, c: best.te - best.le, yBot: yb, yTop: yt }
     }
     // Lowest point of the airframe under a given spot (for fuselage pylons and weapon bays).
-    const bottomAt = (x, z, w = .35) => { let y = 1e9; for (let i = 0; i < P.length; i += 3) if (abs(P[i] - x) < w && abs(P[i + 2] - z) < .8) y = min(y, P[i + 1]); return y < 1e8 ? y : -1 }
+    const bottomAt = (x, z, w = .35) => { const key = x.toFixed(3) + z.toFixed(3) + w; if (!memo2.has(key)) memo2.set(key, bottomAt0(x, z, w)); return memo2.get(key) }
+    const bottomAt0 = (x, z, w) => { let y = 1e9; for (let i = 0; i < P.length; i += 3) if (abs(P[i] - x) < w && abs(P[i + 2] - z) < .8) y = min(y, P[i + 1]); return y < 1e8 ? y : -1 }
     let finTop = { x: 0, y: -1e9, z: 0 }
     for (let i = 0; i < P.length; i += 3) if (P[i + 1] > finTop.y) finTop = { x: P[i], y: P[i + 1], z: P[i + 2] }
     return { tipX, tipY, tipZ, chordAt, bottomAt, finTop }
@@ -769,17 +790,25 @@ const Models = (() => {
       mk('#ffffff', -W.tipX - .05, W.tipY, W.tipZ + .3, true), mk('#ffffff', W.tipX + .05, W.tipY, W.tipZ + .3, true)]
   }
   // Near-white liveries clip under ACES + sun and lose their panel detail; pull them down a little.
+  const lumCache = new WeakMap(); let lumCanvas = null
   function tameAlbedo(m) {
     let lum = (m.color.r + m.color.g + m.color.b) / 3
     const img = m.map && m.map.image
     if (img && img.width) {
-      try {
-        const c = document.createElement('canvas'); c.width = c.height = 8
-        const g = c.getContext('2d'); g.drawImage(img, 0, 0, 8, 8)
-        const d = g.getImageData(0, 0, 8, 8).data; let t = 0
-        for (let i = 0; i < d.length; i += 4) t += (d[i] + d[i + 1] + d[i + 2]) / 765
-        lum *= Math.pow(t / 64, 2.2)
-      } catch (e) { return }
+      // Average brightness of the texture, measured once per image (many materials share one).
+      let t = lumCache.get(img)
+      if (t === undefined) {
+        try {
+          lumCanvas = lumCanvas || Object.assign(document.createElement('canvas'), { width: 8, height: 8 })
+          const g = lumCanvas.getContext('2d', { willReadFrequently: true }); g.clearRect(0, 0, 8, 8); g.drawImage(img, 0, 0, 8, 8)
+          const d = g.getImageData(0, 0, 8, 8).data; t = 0
+          for (let i = 0; i < d.length; i += 4) t += (d[i] + d[i + 1] + d[i + 2]) / 765
+          t = Math.pow(t / 64, 2.2)
+        } catch (e) { t = -1 }
+        lumCache.set(img, t)
+      }
+      if (t < 0) return
+      lum *= t
     }
     if (lum > .5) m.color.multiplyScalar(clamp(.5 / lum, .78, 1))
   }
@@ -788,7 +817,10 @@ const Models = (() => {
     if (!src) return false
     const nz = src.userData.nozzles || []
     parts.nozzles = parts.nozzles.map((n, i) => nz[i] ? Object.assign({}, n, nz[i], { flat: n.flat }) : n)
-    const m = src.clone(true)
+    // Object3D.clone deep-copies userData through JSON; the holder carries the surface samples
+    // (hundreds of thousands of numbers), so share that read-only data instead of copying it.
+    const ud = src.userData; src.userData = {}
+    const m = src.clone(true); src.userData = ud; m.userData = ud
     const gear = [], glass = []
     m.traverse(o => { if (src.userData.gearNames.includes(o.name) && o.name) gear.push(o); if (src.userData.glassNames.includes(o.name) && o.name) glass.push(o) })
     group.add(m)
@@ -917,19 +949,30 @@ const Models = (() => {
     const tyreMat = new T.MeshStandardMaterial({ color: '#141518', roughness: .9 })
     const chromeMat = new T.MeshStandardMaterial({ color: '#e8eaec', metalness: 1, roughness: .15, envMap: env })
     const doorMat = new T.MeshStandardMaterial({ color: spec.paint[0], metalness: .2, roughness: .55 })
+    // With an imported airframe, the strut starts just inside its measured belly skin.
+    const gsrc = !opts.procedural && glbCache[spec.id], GW = gsrc && gsrc.userData.pts && (gsrc.userData.wing || (gsrc.userData.wing = wingGauge(gsrc.userData.pts)))
+    const twinNose = TWIN_NOSE.test(spec.id)
     const addLeg = (x, s, nose) => {
-      const hinge = new T.Group(), z = s - z0, topY = nose ? -.45 : -.35
+      const hinge = new T.Group(), z = s - z0
+      let topY = nose ? -.45 : -.35
+      if (GW) { const b = GW.bottomAt(x, z, .25); if (b > -gh + .8 && b < .6) topY = b + .12 }
       hinge.position.set(x, topY, z)
       const r = nose ? .32 : .42, len = gh + topY - r
       const leg = new T.Mesh(new T.CylinderGeometry(.08, .09, len * .62, 10), legMat); leg.position.y = -len * .31; hinge.add(leg)
       const piston = new T.Mesh(new T.CylinderGeometry(.05, .05, len * .45, 10), chromeMat); piston.position.y = -len * .78; hinge.add(piston)
       const link = new T.Mesh(new T.BoxGeometry(.03, len * .3, .09), legMat); link.position.set(0, -len * .7, .08); link.rotation.x = .25; hinge.add(link)
-      const door = new T.Mesh(new T.BoxGeometry(nose ? .02 : .5, len * .7, nose ? .5 : .03), doorMat)
-      door.position.set(nose ? .2 : sign(x) * .05, -len * .38, nose ? 0 : -.18); hinge.add(door)
-      for (const off of nose ? [-.12, .12] : [0]) {
-        const wheel = new T.Mesh(new T.CylinderGeometry(r, r, nose ? .16 : .26, 22), tyreMat)
+      // Main-gear door rides flush on the outboard side of the strut (as on most fighters).
+      if (!nose) {
+        const door = new T.Mesh(new T.BoxGeometry(.025, len * .55, .55), doorMat)
+        door.position.set(sign(x) * .13, -len * .32, -.02); hinge.add(door)
+      }
+      const offs = nose ? (twinNose ? [-.11, .11] : [0]) : [0], tw = nose ? (twinNose ? .14 : .2) : .26
+      if (offs.length > 1) { const axle = new T.Mesh(new T.CylinderGeometry(.035, .035, .36, 8), legMat); axle.rotation.z = PI / 2; axle.position.y = -len; hinge.add(axle) }
+      else { const fork = new T.Mesh(new T.BoxGeometry(.04, r * 1.1, .1), legMat); fork.position.set(tw / 2 + .03, -len + r * .45, 0); hinge.add(fork) }
+      for (const off of offs) {
+        const wheel = new T.Mesh(new T.CylinderGeometry(r, r, tw, 22), tyreMat)
         wheel.rotation.z = PI / 2; wheel.position.set(off, -len, 0); hinge.add(wheel)
-        const hub = new T.Mesh(new T.CylinderGeometry(r * .55, r * .55, (nose ? .16 : .26) + .02, 16), legMat)
+        const hub = new T.Mesh(new T.CylinderGeometry(r * .55, r * .55, tw + .02, 16), legMat)
         hub.rotation.z = PI / 2; hub.position.set(off, -len, 0); hinge.add(hub)
       }
       hinge.userData = { nose, side: sign(x), wheelY: topY - len - r }
