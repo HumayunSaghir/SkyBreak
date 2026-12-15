@@ -150,7 +150,7 @@ const Weapons = (() => {
     for (let i = decoys.length - 1; i >= 0; i--) {
       const d = decoys[i]; d.t += dt
       if (d.type === 'flare') {
-        if (d.wait > 0) { d.wait -= dt; d.t = 0; continue }
+        if (d.wait > 0) { d.wait -= dt; d.t = 0; d.pos.copy(d.owner.pos); d.vel.copy(d.owner.vel); continue }
         if (!d.ejected) {
           // Ejected from the dispenser bay: under the rear fuselage, kicked down and outboard.
           const a = d.owner, fwd = a.axis(FWD, _v1), down = a.axis(UP, _v2).negate(), right = a.axis(RIGHT, _v3)
