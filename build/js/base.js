@@ -20,10 +20,28 @@ const Base = (() => {
   }
 
   function paint(w, h, draw) { return canvasTexture(w, h, draw) }
+  // Markings are batched: one merged mesh (one draw call) per texture, built by flushDecals().
+  let decals = new Map()
   function decal(tex, x, z, w, l, rot = 0, y = .06) {
-    const m = new T.Mesh(new T.PlaneGeometry(w, l), new T.MeshLambertMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }))
-    m.rotation.x = -PI / 2; m.rotation.z = rot; m.position.set(x, y, z); m.renderOrder = 2; m.receiveShadow = true
-    group.add(m); return m
+    const g = new T.PlaneGeometry(w, l).rotateZ(rot).rotateX(-PI / 2).translate(x, y, z)
+    if (!decals.has(tex)) decals.set(tex, [])
+    decals.get(tex).push(g)
+  }
+  function flushDecals() {
+    for (const [tex, list] of decals) {
+      const pos = [], nor = [], uv = [], idx = []
+      for (const g of list) {
+        const b = pos.length / 3
+        pos.push(...g.attributes.position.array); nor.push(...g.attributes.normal.array); uv.push(...g.attributes.uv.array)
+        for (const i of g.index.array) idx.push(i + b)
+        g.dispose()
+      }
+      const g = new T.BufferGeometry()
+      g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); g.setIndex(idx)
+      const m = new T.Mesh(g, new T.MeshLambertMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }))
+      m.renderOrder = 2; m.receiveShadow = true; group.add(m)
+    }
+    decals = new Map()
   }
   const white = paint(8, 8, g => { g.fillStyle = '#f2f2ee'; g.fillRect(0, 0, 8, 8) })
   const yellow = paint(8, 8, g => { g.fillStyle = '#e6b52e'; g.fillRect(0, 0, 8, 8) })
@@ -122,6 +140,9 @@ const Base = (() => {
     // Approach light towers.
     for (const end of [1, -1]) for (let d = 30; d <= 900; d += 30) box(0, 0, end * (L + d), .25, .8 + d * .01, .25, '#666', false)
 
+    flushDecals()
+    // Flat pavements lie a few cm above the terrain: bias their depth so the ground never flickers through from altitude.
+    group.traverse(o => { if (o.isMesh && abs(o.rotation.x + PI / 2) < 1e-3 && !o.material.polygonOffset) { o.material.polygonOffset = true; o.material.polygonOffsetFactor = -1; o.material.polygonOffsetUnits = -2 } })
     scene.add(group)
   }
 

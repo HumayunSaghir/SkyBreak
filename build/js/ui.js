@@ -172,7 +172,9 @@ const UI = (() => {
 
   // ---- Dialogs ----
   function open(html, onReady) { dlg.innerHTML = html; if (!dlg.open) dlg.showModal(); onReady && onReady(); dlg.querySelectorAll('[data-close]').forEach(b => b.onclick = () => dlg.close()) }
-  dlg.addEventListener('cancel', e => { if (Game.state === 'paused') { e.preventDefault() } })
+  // While paused: Esc / P on the pause menu resumes; on a sub-page (settings, controls) Esc goes back.
+  dlg.addEventListener('cancel', e => { if (Game.state === 'paused') { e.preventDefault(); if ($('#pResume')) { dlg.close(); Game.resume() } else dlg.close() } })
+  dlg.addEventListener('keydown', e => { if (e.code === 'KeyP' && Game.state === 'paused' && $('#pResume')) { e.preventDefault(); dlg.close(); Game.resume() } })
 
   function hangar() {
     const cards = AIRCRAFT.map(a => {
@@ -269,7 +271,7 @@ const UI = (() => {
     $('#fleetList').addEventListener('wheel', e => { if (abs(e.deltaY) > abs(e.deltaX)) { e.preventDefault(); const el = e.currentTarget; el.style.scrollBehavior = 'auto'; el.scrollLeft += e.deltaY; el.style.scrollBehavior = '' } }, { passive: false })
     $('#fly').onclick = fly
     document.querySelectorAll('[data-open]').forEach(b => b.onclick = () => ({ settings, controls, credits })[b.dataset.open](false))
-    $('#pauseBtn').onclick = () => Game.pause()
+    $('#pauseBtn').onclick = e => { e.currentTarget.blur(); Game.pause() }
     $('#camBtn').onclick = () => Input.press('camera')
     if (!AIRCRAFT_BY_ID[save.aircraft]) save.aircraft = 'f16c'
     if (!save.tutorialDone) sel.mode = 'school'

@@ -388,9 +388,11 @@ const Sound = (() => {
     for (const [id] of enemies) removeEnemy(id)
   }
   function setVolume(v) { if (master) P(master.gain, v, .05) }
+  // Master fade for scene transitions (0 = silent).
+  function fade(to, sec) { if (!master) return; const g = master.gain, t = ctx.currentTime; g.cancelScheduledValues(t); g.setValueAtTime(sec > 0 ? g.value : to, t); if (sec > 0) g.linearRampToValueAtTime(to, t + sec) }
   function setMuted(m) { muted = m; if (!ctx) return; if (m) ctx.suspend(); else ctx.resume() }
   function suspend() { if (ctx) ctx.suspend() }
   function resume() { if (ctx && !muted) ctx.resume() }
 
-  return { get _eng() { return eng }, init, buildEngine, stopEngine, update, startGun, stopGun, fx, enemy, removeEnemy, listener, silence, setVolume, setMuted, suspend, resume, get ctx() { return ctx }, get muted() { return muted } }
+  return { get _eng() { return eng }, init, fade, buildEngine, stopEngine, update, startGun, stopGun, fx, enemy, removeEnemy, listener, silence, setVolume, setMuted, suspend, resume, get ctx() { return ctx }, get muted() { return muted } }
 })()

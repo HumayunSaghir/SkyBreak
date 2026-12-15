@@ -1,0 +1,18 @@
+// Frame cost breakdown at altitude: draw calls, triangles, JS ms per subsystem. Env Q (quality), MAP, VIEW.
+const { chromium } = require('playwright'), path = require('path'), { pathToFileURL } = require('url')
+;(async () => {
+  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] })
+  const p = await b.newPage({ viewport: { width: 1280, height: 720 } }); p.on('pageerror', e => console.log('ERR', e.message)); p.on('console', m => { if (m.type() === 'error') console.log('CERR', m.text().slice(0, 300)) })
+  const q = +(process.env.Q || 2)
+  await p.addInitScript(q => localStorage.setItem('skybreak2', JSON.stringify({ quality: q, tutorialDone: true })), q)
+  await p.goto(pathToFileURL(path.join(__dirname, '..', 'build', 'index.html')).href)
+  await p.waitForFunction(() => !document.querySelector('#menu').hidden, null, { timeout: 30000 })
+  await p.evaluate(m => Game.start({ aircraft: 'f22', mode: 'free', map: m, time: 1, weather: 0, assisted: true, difficulty: 0 }), +(process.env.MAP || 0))
+  await p.waitForFunction(() => Game.session, null, { timeout: 30000 })
+  await p.evaluate(v => { const a = Game.session.player; a.pos.y = 700; a.onGround = false; a.gearDown = false; a.vel.set(0, -20, -260); Game.session.view = v; Input.state.throttle = 1 }, process.env.VIEW || 'chase')
+  await p.waitForTimeout(1500)
+  await p.evaluate(() => { window.__prof = {}; const R = Game.renderer; R.info.autoReset = true })
+  await p.waitForTimeout(4000); console.log(await p.evaluate(() => Game.state + ' ' + JSON.stringify(window.__prof)))
+  console.log(await p.evaluate(() => { const P = window.__prof, n = P.frames, R = Game.renderer.info; return 'frames=' + n + ' ' + Object.entries(P).filter(([k]) => k !== 'frames').map(([k, v]) => k + '=' + (v / n).toFixed(2) + 'ms').join(' ') + ` | calls=${R.render.calls} tris=${R.render.triangles} geos=${R.memory.geometries} tex=${R.memory.textures} pr=${Game.renderer.getPixelRatio()}` }))
+  await b.close()
+})()

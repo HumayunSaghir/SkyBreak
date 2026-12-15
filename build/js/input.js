@@ -16,7 +16,8 @@ const Input = (() => {
   }
   addEventListener('keydown', e => {
     const a = codeMap[e.code]; if (!a) return
-    if (enabled && (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Tab')) e.preventDefault()
+    // In flight, game keys must never activate a focused page button (e.g. Space re-clicking Pause).
+    if (enabled && (e.code === 'Space' || e.code === 'Enter' || e.code.startsWith('Arrow') || e.code === 'Tab' || (e.target && e.target.tagName === 'BUTTON'))) e.preventDefault()
     if (!keys[a]) pressed.add(a)
     keys[a] = true
   })

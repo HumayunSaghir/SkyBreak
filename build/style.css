@@ -207,3 +207,13 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--line);b
   #mission{order:4;flex:none}#mission .scroll{overflow:visible}
   .list{grid-template-columns:1fr}.list button small{display:block!important}.list button:not(.on) small{display:none!important}#modeDesc{display:none}
 }
+
+/* Launch cover: fades in over the hangar, out over the first rendered frame of the flight. */
+#cover{position:fixed;inset:0;z-index:60;display:grid;place-content:center;justify-items:center;gap:10px;background:var(--bg);opacity:0;pointer-events:none;transition:opacity .3s ease}
+#cover.on{opacity:1;pointer-events:auto;transition:opacity .28s ease}
+#cover:not(.on){transition:opacity .7s ease .05s}
+#cover .mark{width:30px;height:30px;color:var(--amber);margin-bottom:8px}
+#cover b{font:600 26px var(--cond);letter-spacing:.06em;color:var(--text)}
+#cover small{font:12px var(--cond);letter-spacing:.22em;text-transform:uppercase;color:var(--dim)}
+#cover i{display:block;width:160px;height:2px;margin-top:14px;background:linear-gradient(90deg,transparent,var(--amber),transparent);background-size:200% 100%;animation:coverbar 1.1s linear infinite}
+@keyframes coverbar{from{background-position:100% 0}to{background-position:-100% 0}}

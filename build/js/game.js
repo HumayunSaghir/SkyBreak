@@ -77,17 +77,8 @@ const Game = (() => {
   }
 
   // ---- Resize / quality ----
-  // Dynamic resolution: hold ~60 fps by trading render resolution (down to 60%) for frame time.
-  const dynRes = { k: 1, slow: 0, fast: 0, ema: 1 / 60 }
-  function adaptRes(dt) {
-    if (document.hidden || dt <= 0 || dt >= .05) return
-    dynRes.ema += (dt - dynRes.ema) * .05
-    if (dynRes.ema > 1 / 54) { dynRes.slow += dt; dynRes.fast = 0 } else if (dynRes.ema < 1 / 59) { dynRes.fast += dt; dynRes.slow = 0 } else dynRes.slow = dynRes.fast = 0
-    if (dynRes.slow > 1.5 && dynRes.k > .6) { dynRes.k = max(.6, dynRes.k - .1); dynRes.slow = 0; dynRes.ema = 1 / 60; resize() }
-    else if (dynRes.fast > 6 && dynRes.k < 1) { dynRes.k = min(1, dynRes.k + .05); dynRes.fast = 0; resize() }
-  }
   function resize() {
-    const pr = [.75, 1, min(1.5, devicePixelRatio), min(2, devicePixelRatio)][save.quality] * dynRes.k
+    const pr = [.75, 1, min(1.25, devicePixelRatio), min(2, devicePixelRatio)][save.quality]
     renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight, false)
     camera.aspect = menuCam.aspect = innerWidth / innerHeight
     camera.updateProjectionMatrix(); menuCam.updateProjectionMatrix()
@@ -125,9 +116,34 @@ const Game = (() => {
   }
 
   // ---- Session ----
-  function start(opts) {
-    // Real 3D model still loading: show a toast and start as soon as it is ready.
-    if (!Models.ready(opts.aircraft)) { UI.toast && UI.toast('Loading aircraft…'); Models.ensure(opts.aircraft).then(() => start(opts)); return }
+  // Launch: fade to a cover, build the world and pre-compile shaders behind it, then fade picture
+  // and sound in together, so nothing is heard or half-built before the flight is on screen.
+  let starting = false
+  const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()))
+  async function start(opts) {
+    if (starting) return
+    starting = true
+    const cover = $('#cover'), spec = AIRCRAFT_BY_ID[opts.aircraft]
+    try {
+      cover.querySelector('b').textContent = spec.name
+      cover.querySelector('small').textContent = ['Alpine', 'Canyon', 'Islands', 'Arctic'][opts.map] + ' · ' + (opts.mode === 'landing' ? 'Approach' : opts.mode === 'combat' ? 'Combat air patrol' : opts.mode === 'school' ? 'Flight school' : 'Free flight')
+      cover.classList.add('on')
+      const fresh = !Sound.ctx
+      Sound.init(); Sound.fade(0, fresh ? 0 : .3)   // created inside the click, so autoplay rules allow it
+      await new Promise(r => setTimeout(r, 320)); await nextFrame()
+      if (!Models.ready(opts.aircraft)) await Models.ensure(opts.aircraft)
+      startNow(opts)
+      updateCamera(1 / 60)
+      try { if (renderer.compileAsync) await renderer.compileAsync(scene, camera); else renderer.compile(scene, camera) } catch (e) { }
+      renderer.render(scene, camera)
+      await nextFrame(); await nextFrame()
+      last = performance.now()
+    } finally {
+      cover.classList.remove('on'); starting = false
+      if (!Sound.muted) Sound.fade(save.volume, 1.4)
+    }
+  }
+  function startNow(opts) {
     Sound.init()
     clearSession()
     const spec = AIRCRAFT_BY_ID[opts.aircraft]
@@ -576,6 +592,7 @@ const Game = (() => {
   function resume() {
     if (state !== 'paused') return
     state = 'flying'; Sound.resume(); Portal.gameplay(true); Input.enabled = true; Input.clearPressed(); last = performance.now()
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur()
   }
   // Switching tabs: freeze silently while hidden and carry on when the player returns.
   let autoPaused = false
@@ -608,17 +625,23 @@ const Game = (() => {
     fpsAcc[0] += dt; fpsAcc[1]++; if (fpsAcc[0] > .5) { fps = fpsAcc[1] / fpsAcc[0]; fpsAcc[0] = fpsAcc[1] = 0 }
     if (state === 'menu') renderMenu(dt)
     else if (S) {
-      if (state === 'flying') adaptRes(dt)
+      // Opt-in profiler (window.__prof = {}): accumulated ms per subsystem.
+      const P = window.__prof, tk = P ? (k, t0) => { P[k] = (P[k] || 0) + performance.now() - t0; return performance.now() } : () => 0
+      let t0 = P ? performance.now() : 0
       if (state === 'flying' || state === 'ending' || state === 'over') step(state === 'over' ? dt * .5 : dt)
+      t0 = tk('step', t0)
       if (S) {
         updateCamera(dt)
         World.update(dt, camera.position, S.player.pos)
         Base.update(camera.position)
         Sound.listener(camera)
         Sound.update(dt, S.player, S.view, state === 'flying' && !S.player.crashed ? warnings(S.player) : {})
+        t0 = tk('world+sound', t0)
         renderer.render(scene, camera)
+        t0 = tk('render', t0)
         if (S.view === 'cockpit' && !S.ended) Cockpit.render(renderer, camera, S.player, hudState(), Input.state.look, dt, -4 * DEG)
         HUD.draw(dt, S.ended ? { player: null } : hudState())
+        t0 = tk('hud', t0); if (P) P.frames = (P.frames || 0) + 1
         if (Input.touch) { const t = min(1.15, Input.state.throttle) / 1.15; $('#thrFill').style.height = t * 100 + '%'; $('#thrKnob').style.bottom = `calc(${t * 100}% - 3px)` }
       }
     }

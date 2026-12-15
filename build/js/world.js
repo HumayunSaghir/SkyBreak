@@ -160,7 +160,7 @@ const World = (() => {
     g.computeBoundingSphere(); g.boundingSphere.radius = R * 2
     const spacing = R * a * 2 / N
     const mat = new T.MeshLambertMaterial({ color: '#ffffff' })
-    const fragN = quality >= 2
+    const fragN = quality >= 3
     mat.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, uniforms)
       sh.vertexShader = sh.vertexShader
@@ -171,7 +171,7 @@ const World = (() => {
           float e=max(6.,length(wp-cameraPosition.xz)*.012);
           float h0=terrainHeight(wp),hx=terrainHeight(wp+vec2(e,0.)),hz=terrainHeight(wp+vec2(0.,e));
           vec3 objectNormal=normalize(vec3(h0-hx,e,h0-hz)); vNW=objectNormal;`)
-        .replace('#include <begin_vertex>', 'vec3 transformed=vec3(position.x,h0,position.z); vWorld=vec3(wp.x,h0,wp.y);')
+        .replace('#include <begin_vertex>', 'vec3 transformed=vec3(position.x,h0,position.z); vWorld=vec3(wp.x,h0,wp.y);\n// Sea floor drawn well below the water plane so depth precision never lets it flicker through at altitude (water shading computes true depth itself).\nif(mapIndex>1.5&&mapIndex<2.5&&h0<0.) transformed.y=h0*1.5-6.*smoothstep(0.,-1.5,h0);')
       sh.fragmentShader = (fragN ? '#define FRAG_N\n' : '') + sh.fragmentShader
         .replace('#include <common>', `#include <common>
           ${glslHeight}
@@ -222,7 +222,7 @@ const World = (() => {
           // Snow: ragged line, sheds from steep faces, thin in forests.
           float sn=smoothstep(snowLine-70.,snowLine+70.,h+(t2.g-.5)*420.+(t1.r-.5)*50.-slope*380.)*(1.-smoothstep(.5,.72,slope))*(1.-forest*.85);
           col=mix(col,palette[3]*(.93+.07*t1.r),sn);
-          if(islands){ float b=smoothstep(4.,14.,h+(t1.r-.5)*8.); col=mix(palette[4]*(.88+.2*t1.r)*(h<1.5?.78:1.),col,b); }
+          if(islands){ float b=max(smoothstep(3.,9.,h+(t1.r-.5)*5.),1.-baseMask(P.xz)); col=mix(palette[4]*(.88+.2*t1.r)*(h<1.5?.78:1.),col,b); }
           if(mapIndex>.5&&mapIndex<1.5) col*=.9+.16*sin(h*.085+t2.g*1.5)*smoothstep(.12,.3,slope);
           col*=mix(1.,.93+.14*t4.r,nearK);
           // Close-up grain: grass/soil texture that only resolves at low level.
@@ -431,20 +431,23 @@ const World = (() => {
     const jag = (g, k) => { const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y < .49) p.setXYZ(i, p.getX(i) * (1 + (Math.sin(i * 12.9) * .5) * k), y, p.getZ(i) * (1 + (Math.cos(i * 7.3) * .5) * k)) } return g }
     const M = (x, y, z, sc = 1) => new T.Matrix4().compose(new V3(x, y, z), new T.Quaternion(), new V3(sc, sc, sc))
     const cb = new Models.Builder()
-    cb.addGeometry(new T.CylinderGeometry(.035, .05, .2, 5).translate(0, .1, 0), '#4a3626', false)
-    cb.addGeometry(jag(new T.ConeGeometry(.42, .5, 7, 1), .35), '#b9c4b6', false, M(0, .38, 0))
-    cb.addGeometry(jag(new T.ConeGeometry(.33, .42, 7, 1), .3), '#dde6d8', false, M(0, .6, 0))
-    cb.addGeometry(jag(new T.ConeGeometry(.21, .36, 6, 1), .25), '#ffffff', false, M(0, .82, 0))
+    cb.addGeometry(new T.CylinderGeometry(.035, .05, .2, 5, 1, true).translate(0, .1, 0), '#4a3626', false)
+    cb.addGeometry(jag(new T.ConeGeometry(.42, .5, 7, 1, true), .35), '#b9c4b6', false, M(0, .38, 0))
+    cb.addGeometry(jag(new T.ConeGeometry(.33, .42, 7, 1, true), .3), '#dde6d8', false, M(0, .6, 0))
+    cb.addGeometry(jag(new T.ConeGeometry(.21, .36, 6, 1, true), .25), '#ffffff', false, M(0, .82, 0))
     const conGeo = cb.geometry()
     const bb = new Models.Builder()
-    bb.addGeometry(new T.CylinderGeometry(.04, .07, .4, 5).translate(0, .2, 0), '#55402c', false)
+    bb.addGeometry(new T.CylinderGeometry(.04, .07, .4, 5, 1, true).translate(0, .2, 0), '#55402c', false)
     bb.addGeometry(new T.IcosahedronGeometry(.36, 0), '#c3cdb8', false, M(-.14, .55, .05))
     bb.addGeometry(new T.IcosahedronGeometry(.33, 0), '#d7e0cc', false, M(.16, .58, -.08))
     bb.addGeometry(new T.IcosahedronGeometry(.34, 0), '#ffffff', false, M(0, .78, .04))
-    bb.addGeometry(new T.IcosahedronGeometry(.26, 0), '#e9f0dc', false, M(.06, .62, .22))
     const broGeo = bb.geometry()
-    const mk = geo => new T.InstancedMesh(geo, new T.MeshLambertMaterial({ color: '#ffffff', vertexColors: true }), count)
-    const con = mk(conGeo), bro = mk(broGeo)
+    // Far LOD: a single shaded cone / octahedron (a few triangles) for tiles away from the camera.
+    const fc = new Models.Builder(); fc.addGeometry(new T.ConeGeometry(.36, .95, 5, 1, true).translate(0, .55, 0), '#d0dacb', false); const conFar = fc.geometry()
+    const fb = new Models.Builder(); fb.addGeometry(new T.OctahedronGeometry(.42, 0).scale(1, .85, 1).translate(0, .64, 0), '#dde5d2', false); const broFar = fb.geometry()
+    const mat = new T.MeshLambertMaterial({ color: '#ffffff', vertexColors: true })
+    // Trees are grouped into map tiles so tiles outside the view are culled and far tiles use the LOD.
+    const TN = 6, tile = area / TN, list = []
     const tmp = new T.Object3D(), c = new T.Color()
     seed = 77
     let nc = 0, nb = 0
@@ -462,12 +465,33 @@ const World = (() => {
       tmp.position.set(x, h - .8, z); tmp.rotation.y = rng() * TAU
       if (conifer) tmp.scale.set(s * .85, s * 1.7, s * .85); else tmp.scale.set(s * 1.1, s * 1.05, s * 1.1)
       tmp.updateMatrix()
-      if (conifer) { con.setMatrixAt(nc, tmp.matrix); con.setColorAt(nc, c.set(mapIndex === 3 ? '#33493a' : '#304d2f').multiplyScalar(.75 + rng() * .45)); nc++ }
-      else { bro.setMatrixAt(nb, tmp.matrix); bro.setColorAt(nb, c.set(mapIndex === 2 ? '#4c7a34' : '#4f6e34').offsetHSL((rng() - .5) * .04, 0, 0).multiplyScalar(.75 + rng() * .45)); nb++ }
+      if (conifer) c.set(mapIndex === 3 ? '#33493a' : '#304d2f').multiplyScalar(.75 + rng() * .45)
+      else c.set(mapIndex === 2 ? '#4c7a34' : '#4f6e34').offsetHSL((rng() - .5) * .04, 0, 0).multiplyScalar(.75 + rng() * .45)
+      list.push({ conifer, m: tmp.matrix.clone(), c: c.clone(), tx: clamp(floor((x / area + .5) * TN), 0, TN - 1), tz: clamp(floor((z / area + .5) * TN), 0, TN - 1) })
+      conifer ? nc++ : nb++
     }
-    con.count = nc; bro.count = nb
-    const grp = new T.Group(); grp.add(con, bro)
+    const grp = new T.Group(); grp.userData.tiles = []
+    for (let tx = 0; tx < TN; tx++) for (let tz = 0; tz < TN; tz++) for (const conifer of [true, false]) {
+      const items = list.filter(t => t.tx === tx && t.tz === tz && t.conifer === conifer)
+      if (!items.length) continue
+      const im = new T.InstancedMesh(conifer ? conGeo : broGeo, mat, items.length)
+      items.forEach((t, i) => { im.setMatrixAt(i, t.m); im.setColorAt(i, t.c) })
+      im.computeBoundingSphere()
+      im.userData = { near: conifer ? conGeo : broGeo, far: conifer ? conFar : broFar, center: new V3(((tx + .5) / TN - .5) * area, 0, ((tz + .5) / TN - .5) * area), half: tile / 2 }
+      grp.add(im); grp.userData.tiles.push(im)
+    }
+    for (const g of [conGeo, broGeo, conFar, broFar]) g.userData.shared = true
+    grp.userData.dispose = () => { for (const g of [conGeo, broGeo, conFar, broFar]) g.dispose(); mat.dispose() }
     return grp
+  }
+  // Tree LOD: full trees in tiles near the camera, simple shapes beyond ~2.5 km.
+  function updateTrees(camPos) {
+    if (!trees) return
+    for (const im of trees.userData.tiles) {
+      const u = im.userData, dx = max(0, abs(camPos.x - u.center.x) - u.half), dz = max(0, abs(camPos.z - u.center.z) - u.half)
+      const g = hypot(dx, dz, camPos.y * .5) < 2500 ? u.near : u.far
+      if (im.geometry !== g) im.geometry = g
+    }
   }
 
   function build(sc, map, time, weather, quality) {
@@ -531,6 +555,7 @@ const World = (() => {
     sky.material.uniforms.time.value += dt
     if (water) { water.position.set(camPos.x, 0, camPos.z); water.material.uniforms.time.value += dt }
     clouds.material.uniforms.center.value.copy(camPos)
+    updateTrees(camPos)
     if (sun.castShadow) {
       sun.position.copy(focus).addScaledVector(state.sunDir, 300); sun.target.position.copy(focus)
     } else { sun.position.copy(state.sunDir).multiplyScalar(1000); sun.target.position.set(0, 0, 0) }
@@ -548,7 +573,8 @@ const World = (() => {
   }
 
   function clear() {
-    for (const o of [terrain, sky, water, clouds, trees, sun, hemi]) if (o) { scene.remove(o); o.traverse(c => { if (c.isMesh) { c.geometry.dispose(); c.material.dispose() } }) }
+    if (trees) { scene.remove(trees); trees.userData.dispose() }
+    for (const o of [terrain, sky, water, clouds, sun, hemi]) if (o) { scene.remove(o); o.traverse(c => { if (c.isMesh) { c.geometry.dispose(); c.material.dispose() } }) }
     if (sun) scene.remove(sun.target)
     terrain = sky = water = clouds = trees = null
   }
