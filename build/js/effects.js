@@ -116,7 +116,7 @@ const Effects = (() => {
       for (const L of layers) { L.m.renderOrder = 8; L.m.frustumCulled = false; grp.add(L.m) }
       // Hot nozzle interior and a camera-facing glow.
       const disc = new T.Mesh(new T.CircleGeometry(n.r * .8, 24), new T.MeshBasicMaterial({ color: '#ff6a1a', transparent: true, opacity: 0, blending: T.AdditiveBlending, depthWrite: false, toneMapped: false }))
-      disc.position.set(n.x, n.y, n.z - .45); if (n.flat) disc.scale.set(1.3, .55, 1)
+      disc.position.set(n.x, n.y, n.cap ? n.z + .015 : n.z - .45); if (n.flat) disc.scale.set(1.3, .55, 1)
       const glow = new T.Sprite(new T.SpriteMaterial({ map: glowTex, color: '#ffb066', transparent: true, opacity: 0, blending: T.AdditiveBlending, depthWrite: false, fog: false }))
       glow.position.set(n.x, n.y, n.z + n.r * .6); glow.renderOrder = 9
       model.add(grp, disc, glow)

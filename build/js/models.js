@@ -521,7 +521,7 @@ const Models = (() => {
       holder.traverse(o => { if (o.isMesh && holder.userData.gearNames.some(n => { for (let q = o; q; q = q.parent) if (q.name === n) return true; return false })) yb = min(yb, new T.Box3().setFromObject(o).min.y) })
       if (yb < -.5 && yb > -4) { if (spec.gear.h0 === undefined) spec.gear.h0 = spec.gear.h; spec.gear.h = +(-yb).toFixed(3) }
     }
-    holder.userData.nozzles = NOZ_SURF[spec.id] ? findNozzles(holder.userData.pts, spec) : findNozzlesV(tp, spec, -yAxis, -minZ - spec.cgS)
+    holder.userData.nozzles = NOZ_FIX[spec.id] ? NOZ_FIX[spec.id].map(([x, y, z, r, cap]) => ({ x, y, z, r, cap: !!cap })) : NOZ_SURF[spec.id] ? findNozzles(holder.userData.pts, spec) : findNozzlesV(tp, spec, -yAxis, -minZ - spec.cgS)
     return holder
   }
   // Imported models rarely name their landing gear, so find it by shape: wheels are the lowest
@@ -643,6 +643,21 @@ const Models = (() => {
   }
   // Surface-sample variant (robust median centre); better where a ventral fin sits under the nozzle.
   const NOZ_SURF = { j10c: 1 }
+  // Nozzle exits measured from rear depth renders (dev/nozmeasure2.cjs): x, y, exit z, opening radius.
+  // Fifth value: the exit is closed by a solid disc in the model (hot glow drawn on its face).
+  // These models have tailplanes/booms behind the nozzles, capped or offset nozzles that fool the
+  // vertex search above.
+  const NOZ_FIX = {
+    mig29: [[-.765, -.235, 6.277, .476], [.943, -.233, 6.204, .476]],
+    f4e: [[-.718, -.075, 4.531, .418], [.718, -.075, 4.531, .418]],
+    mig21: [[0, -.267, 4.988, .384]],
+    j10c: [[0, -.056, 7.071, .48]],
+    typhoon: [[-.54, -.393, 5.887, .317], [.541, -.393, 5.887, .317]],
+    f15e: [[-.616, -.557, 7.286, .518, 1], [.79, -.54, 7.227, .518, 1]],
+    su30mki: [[-1.279, -1.009, 8.647, .538], [1.279, -1.009, 8.647, .538]],
+    su35: [[-1.217, -.897, 7.98, .432], [1.206, -.897, 7.98, .432]],
+    j35: [[-.787, -.192, 6.639, .509], [.787, -.192, 6.639, .509]]
+  }
   function findNozzles(P, spec) {
     const out = [], pct = (arr, q) => { arr.sort((x, y) => x - y); return arr[min(arr.length - 1, floor(arr.length * q))] }
     for (const n of spec.nozzles || []) for (const sd of n.x ? [-1, 1] : [1]) {
