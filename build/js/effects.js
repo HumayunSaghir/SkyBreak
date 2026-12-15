@@ -115,10 +115,10 @@ const Effects = (() => {
       ]
       for (const L of layers) { L.m.renderOrder = 8; L.m.frustumCulled = false; grp.add(L.m) }
       // Hot nozzle interior and a camera-facing glow.
-      const disc = new T.Mesh(new T.CircleGeometry(n.r * .95, 24), new T.MeshBasicMaterial({ color: '#ff6a1a', transparent: true, opacity: 0, blending: T.AdditiveBlending, depthWrite: false, toneMapped: false }))
-      disc.position.set(n.x, n.y, n.z - .28); if (n.flat) disc.scale.set(1.3, .55, 1)
+      const disc = new T.Mesh(new T.CircleGeometry(n.r * .8, 24), new T.MeshBasicMaterial({ color: '#ff6a1a', transparent: true, opacity: 0, blending: T.AdditiveBlending, depthWrite: false, toneMapped: false }))
+      disc.position.set(n.x, n.y, n.z - .45); if (n.flat) disc.scale.set(1.3, .55, 1)
       const glow = new T.Sprite(new T.SpriteMaterial({ map: glowTex, color: '#ffb066', transparent: true, opacity: 0, blending: T.AdditiveBlending, depthWrite: false, fog: false }))
-      glow.position.set(n.x, n.y, n.z + n.r * 1.2); glow.renderOrder = 9
+      glow.position.set(n.x, n.y, n.z + n.r * .6); glow.renderOrder = 9
       model.add(grp, disc, glow)
       out.push({ grp, layers, disc, glow, r: n.r })
     }
@@ -149,7 +149,7 @@ const Effects = (() => {
       }
       f.disc.material.opacity = clamp(.25 * mil + .9 * ab, 0, 1) * (night ? 1 : .8)
       f.disc.material.color.setRGB(1, .35 + .45 * ab, .1 + .5 * ab)
-      const gs = f.r * (2 + 5 * ab) * (night ? 1.6 : 1)
+      const gs = f.r * (1.1 + 2.4 * ab) * (night ? 1.4 : 1)
       f.glow.scale.set(gs, gs, 1)
       f.glow.material.opacity = (ab * .55 + mil * .05) * (night ? 1 : .5)
     }

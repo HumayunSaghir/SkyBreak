@@ -266,6 +266,7 @@ const UI = (() => {
     await new Promise(r => setTimeout(r, 30))
     Input.setupTouch(); HUD.init(); Game.boot()
     $('#prevAc').onclick = () => step(-1); $('#nextAc').onclick = () => step(1)
+    $('#fleetList').addEventListener('wheel', e => { if (abs(e.deltaY) > abs(e.deltaX)) { e.preventDefault(); const el = e.currentTarget; el.style.scrollBehavior = 'auto'; el.scrollLeft += e.deltaY; el.style.scrollBehavior = '' } }, { passive: false })
     $('#fly').onclick = fly
     document.querySelectorAll('[data-open]').forEach(b => b.onclick = () => ({ settings, controls, credits })[b.dataset.open](false))
     $('#pauseBtn').onclick = () => Game.pause()
@@ -280,7 +281,7 @@ const UI = (() => {
     Game.showPreview(save.aircraft)
     bar.style.width = '100%'
     await new Promise(r => setTimeout(r, 200))
-    $('#loading').hidden = true; $('#menu').hidden = false
+    $('#loading').hidden = true; if (Game.state === 'menu') $('#menu').hidden = false
     Portal.loaded()
     addEventListener('keydown', e => { if (Game.state === 'menu' && !dlg.open) { if (e.key === 'ArrowLeft') step(-1); if (e.key === 'ArrowRight') step(1); if (e.key === 'Enter') fly() } })
   }

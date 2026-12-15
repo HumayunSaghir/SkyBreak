@@ -193,8 +193,11 @@ const World = (() => {
           float slope=1.-wN.y;
           bool islands=mapIndex>1.5&&mapIndex<2.5;
           // Ground cover: meadow with dry patches.
-          vec3 col=mix(palette[0],palette[7],smoothstep(.45,.75,t2.b*.6+t1.g*.4)*.7);
-          col*=.9+.2*t3.r;
+          // Large soft variation (dry/lush areas) instead of 50 m blotches; subtle hue drift.
+          vec3 col=mix(palette[0],palette[7],smoothstep(.42,.8,t3.b*.55+t2.b*.45)*.55);
+          col*=.92+.16*t3.r;
+          col*=vec3(1.+(t3.g-.5)*.1,1.,1.-(t3.g-.5)*.12);
+          col*=.96+.08*t1.g;
           // Forest stands.
           float forest=forestAmt*smoothstep(.5,.58,t3.g*.65+t2.b*.35+slope*.25)*(1.-smoothstep(snowLine-500.,snowLine-150.,h))*(1.-smoothstep(.45,.6,slope));
           if(islands) forest*=smoothstep(8.,25.,h);
@@ -220,7 +223,11 @@ const World = (() => {
           col=mix(col,palette[3]*(.93+.07*t1.r),sn);
           if(islands){ float b=smoothstep(4.,14.,h+(t1.r-.5)*8.); col=mix(palette[4]*(.88+.2*t1.r)*(h<1.5?.78:1.),col,b); }
           if(mapIndex>.5&&mapIndex<1.5) col*=.9+.16*sin(h*.085+t2.g*1.5)*smoothstep(.12,.3,slope);
-          col*=mix(1.,.86+.28*t4.r,nearK);
+          col*=mix(1.,.93+.14*t4.r,nearK);
+          // Close-up grain: grass/soil texture that only resolves at low level.
+          float closeK=1.-smoothstep(40.,320.,dist);
+          vec4 t5=texture2D(detail,P.xz/3.7), t6=texture2D(detail,P.xz/1.13);
+          col*=mix(1.,(.9+.2*t5.g)*(.94+.12*t6.r),closeK);
           diffuseColor.rgb*=col;`)
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal=normalize((viewMatrix*vec4(wN,0.)).xyz);')
         .replace('#include <fog_fragment>', `
@@ -286,33 +293,60 @@ const World = (() => {
     return m
   }
 
+  // Sea: depth-aware colour (turquoise shallows over sand, deep blue offshore), multi-scale waves
+  // whose detail fades with distance, Schlick Fresnel sky reflection, sun glitter, lapping shore
+  // foam and wind whitecaps. Depth comes from the same height function as the terrain.
   function makeWater() {
     const mat = new T.ShaderMaterial({
       fog: true, transparent: false,
-      uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { time: { value: 0 }, sunDir: { value: new V3() }, sunColor: { value: new T.Color() }, deep: { value: new T.Color('#0b4f6c') }, shallow: { value: new T.Color('#2aa7b5') }, skyCol: { value: new T.Color() }, detail: { value: detailTex }, night: { value: 0 } }]),
+      uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { time: { value: 0 }, sunDir: { value: new V3() }, sunColor: { value: new T.Color() }, deep: { value: new T.Color('#0a3a57') }, shallow: { value: new T.Color('#27b3b8') }, sand: { value: new T.Color('#d8c79a') }, skyCol: { value: new T.Color() }, skyTop: { value: new T.Color() }, detail: { value: detailTex }, night: { value: 0 }, wind: { value: 0 } }]),
       vertexShader: `varying vec3 vW;
         #include <fog_pars_vertex>
         void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vec4 mvPosition=viewMatrix*w;gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
         }`,
-      fragmentShader: `uniform float time,night;uniform vec3 sunDir,sunColor,deep,shallow,skyCol;uniform sampler2D detail;varying vec3 vW;
+      fragmentShader: `uniform float time,night,wind;uniform vec3 sunDir,sunColor,deep,shallow,sand,skyCol,skyTop;uniform sampler2D detail;varying vec3 vW;
+        ${glslHeight}
         #include <fog_pars_fragment>
+        vec2 swell(vec2 p){
+          vec2 g=vec2(0.);
+          vec4 D=vec4(.8,.6,-.5,.86), K=vec4(.021,.034,.057,.093), A=vec4(.5,.32,.2,.12), S=vec4(.9,1.15,1.5,1.9);
+          for(int i=0;i<4;i++){ vec2 d=i==0?D.xy:i==1?D.zw:i==2?vec2(.2,-.98):vec2(-.95,-.3); float k=K[i]; g+=d*k*A[i]*cos(dot(d,p)*k*6.28+time*S[i]); }
+          return g;
+        }
         void main(){
-          vec2 p=vW.xz;
-          float w1=texture2D(detail,p/180.+vec2(time*.012,time*.007)).r, w2=texture2D(detail,p/61.-vec2(time*.02,-time*.011)).r;
-          vec3 n=normalize(vec3((w1-.5)*.5,1.,(w2-.5)*.5));
-          vec3 v=normalize(cameraPosition-vW);
-          float fres=pow(1.-max(dot(n,v),0.),4.);
-          vec3 col=mix(deep,shallow,.3+.3*w1);
-          col=mix(col,skyCol,fres*.75+.1);
-          vec3 r=reflect(-v,n);
-          col+=sunColor*pow(max(dot(r,sunDir),0.),220.)*2.5*(1.-night);
+          vec2 p=vW.xz; vec3 v=normalize(cameraPosition-vW); float dist=length(cameraPosition-vW);
+          float depth=max(0.,-terrainHeight(p));
+          float nearK=1.-smoothstep(300.,2500.,dist), midK=1.-smoothstep(1500.,9000.,dist);
+          vec4 d1=texture2D(detail,p/97.+vec2(time*.013,time*.008)), d2=texture2D(detail,p/31.-vec2(time*.021,-time*.012)), d3=texture2D(detail,p/9.+vec2(time*.04,time*.03));
+          vec2 sl=swell(p)*midK*(.7+wind*.8);
+          vec2 dn=vec2(d1.r-.5,d1.g-.5)*.35*midK+vec2(d2.r-.5,d2.b-.5)*.28*nearK+vec2(d3.g-.5,d3.r-.5)*.18*(1.-smoothstep(60.,400.,dist));
+          vec3 n=normalize(vec3(-sl.x*8.+dn.x,1.,-sl.y*8.+dn.y));
+          float NdV=max(dot(n,v),0.), F=.02+.98*pow(1.-NdV,5.);
+          vec3 r=reflect(-v,n); r.y=abs(r.y);
+          vec3 sky=mix(skyCol,skyTop,pow(clamp(r.y,0.,1.),.45));
+          // Water body: light absorbed with depth; sand shows through in the shallows.
+          float clear=exp(-depth/3.5);
+          vec3 body=mix(deep,shallow,exp(-depth/14.));
+          body=mix(body,sand*.85,clear*.75);
+          body*=.75+.35*max(dot(n,sunDir),0.)*(1.-night*.8);
+          vec3 col=mix(body,sky,F*(.65+.35*midK));
+          // Sun: sharp glints + broad sheen along the sun path.
+          vec3 h=normalize(sunDir+v); float NH=max(dot(n,h),0.);
+          col+=sunColor*(pow(NH,700.)*6.+pow(NH,60.)*.25)*(1.-night)*(.3+.7*F*4.);
+          // Shore foam: bands that wash in and out; wind whitecaps on crests offshore.
+          float band=sin(depth*5.-time*1.6+d1.r*4.)*.5+.5;
+          float foam=(1.-smoothstep(.05,1.3,depth))*smoothstep(.45,.85,band*.7+d2.g*.6)*nearK;
+          foam=max(foam,(1.-smoothstep(0.,.15,depth))*.8);
+          float caps=wind*smoothstep(.72,.9,d1.b*.6+d2.r*.5+length(sl)*3.)*smoothstep(4.,15.,depth)*midK;
+          col=mix(col,vec3(.93,.96,.97)*(1.-night*.75),clamp(foam+caps*.6,0.,1.));
           gl_FragColor=vec4(col,1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
           #include <fog_fragment>
         }`
     })
+    Object.assign(mat.uniforms, { mapIndex: uniforms.mapIndex })
     const m = new T.Mesh(new T.PlaneGeometry(2 * R, 2 * R, 1, 1).rotateX(-PI / 2), mat)
     m.frustumCulled = false
     return m
@@ -393,9 +427,24 @@ const World = (() => {
   function makeTrees(quality) {
     if (mapIndex === 1) return null
     const count = [900, 2400, 5000, 9000][quality], area = [14000, 18000, 22000, 26000][quality]
-    const conGeo = new T.ConeGeometry(.33, 1, 7).translate(0, .55, 0)
-    const broGeo = new T.IcosahedronGeometry(.5, 1).scale(1, .8, 1).translate(0, .62, 0)
-    const mk = geo => new T.InstancedMesh(geo, new T.MeshLambertMaterial({ color: '#ffffff' }), count)
+    // Conifer: trunk + three jagged tiers, shaded darker at the base. Broadleaf: trunk + a lumpy
+    // crown of overlapping blobs. Vertex colours carry the shading; instance colour the species tint.
+    const jag = (g, k) => { const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y < .49) p.setXYZ(i, p.getX(i) * (1 + (Math.sin(i * 12.9) * .5) * k), y, p.getZ(i) * (1 + (Math.cos(i * 7.3) * .5) * k)) } return g }
+    const M = (x, y, z, sc = 1) => new T.Matrix4().compose(new V3(x, y, z), new T.Quaternion(), new V3(sc, sc, sc))
+    const cb = new Models.Builder()
+    cb.addGeometry(new T.CylinderGeometry(.035, .05, .2, 5).translate(0, .1, 0), '#4a3626', false)
+    cb.addGeometry(jag(new T.ConeGeometry(.42, .5, 9, 1), .35), '#b9c4b6', false, M(0, .38, 0))
+    cb.addGeometry(jag(new T.ConeGeometry(.33, .42, 9, 1), .3), '#dde6d8', false, M(0, .6, 0))
+    cb.addGeometry(jag(new T.ConeGeometry(.21, .36, 8, 1), .25), '#ffffff', false, M(0, .82, 0))
+    const conGeo = cb.geometry()
+    const bb = new Models.Builder()
+    bb.addGeometry(new T.CylinderGeometry(.04, .07, .4, 5).translate(0, .2, 0), '#55402c', false)
+    bb.addGeometry(new T.IcosahedronGeometry(.36, 1), '#c3cdb8', false, M(-.14, .55, .05))
+    bb.addGeometry(new T.IcosahedronGeometry(.33, 1), '#d7e0cc', false, M(.16, .58, -.08))
+    bb.addGeometry(new T.IcosahedronGeometry(.34, 1), '#ffffff', false, M(0, .78, .04))
+    bb.addGeometry(new T.IcosahedronGeometry(.26, 1), '#e9f0dc', false, M(.06, .62, .22))
+    const broGeo = bb.geometry()
+    const mk = geo => new T.InstancedMesh(geo, new T.MeshLambertMaterial({ color: '#ffffff', vertexColors: true }), count)
     const con = mk(conGeo), bro = mk(broGeo)
     const tmp = new T.Object3D(), c = new T.Color()
     seed = 77
@@ -414,8 +463,8 @@ const World = (() => {
       tmp.position.set(x, h - .8, z); tmp.rotation.y = rng() * TAU
       if (conifer) tmp.scale.set(s * .85, s * 1.7, s * .85); else tmp.scale.set(s * 1.1, s * 1.05, s * 1.1)
       tmp.updateMatrix()
-      if (conifer) { con.setMatrixAt(nc, tmp.matrix); con.setColorAt(nc, c.set(mapIndex === 3 ? '#24372c' : '#223a24').multiplyScalar(.7 + rng() * .5)); nc++ }
-      else { bro.setMatrixAt(nb, tmp.matrix); bro.setColorAt(nb, c.set(mapIndex === 2 ? '#3a6a2b' : '#3d5e2a').multiplyScalar(.7 + rng() * .5)); nb++ }
+      if (conifer) { con.setMatrixAt(nc, tmp.matrix); con.setColorAt(nc, c.set(mapIndex === 3 ? '#33493a' : '#304d2f').multiplyScalar(.75 + rng() * .45)); nc++ }
+      else { bro.setMatrixAt(nb, tmp.matrix); bro.setColorAt(nb, c.set(mapIndex === 2 ? '#4c7a34' : '#4f6e34').offsetHSL((rng() - .5) * .04, 0, 0).multiplyScalar(.75 + rng() * .45)); nb++ }
     }
     con.count = nc; bro.count = nb
     const grp = new T.Group(); grp.add(con, bro)
@@ -461,6 +510,7 @@ const World = (() => {
       water = makeWater(); scene.add(water)
       const wu = water.material.uniforms
       wu.sunDir.value.copy(sunDir); wu.sunColor.value.set(tod.light); wu.skyCol.value.copy(fogCol); wu.night.value = tod.night
+      wu.skyTop.value.set(tod.sky[1]).lerp(fogCol, .35); wu.wind.value = clamp(wx.wind / 12 + .1, 0, 1)
       if (tod.night) { wu.deep.value.set('#02070d'); wu.shallow.value.set('#071820') }
     }
     clouds = makeClouds(wx.clouds, quality); scene.add(clouds)

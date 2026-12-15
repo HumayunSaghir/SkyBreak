@@ -62,7 +62,11 @@ const Game = (() => {
     }
     if (note) note.textContent = 'Drag to rotate'
     if (preview) { turntable.remove(preview); disposeTree(preview) }
-    const i = AIRCRAFT.indexOf(spec); for (const d of [1, -1, 2]) Models.ensure(AIRCRAFT[(i + d + AIRCRAFT.length) % AIRCRAFT.length].id)
+    // Decode neighbouring models one at a time, only once the player has paused on a jet.
+    clearTimeout(showPreview.idle)
+    const queue = [1, -1, 2, -2].map(d => AIRCRAFT[(AIRCRAFT.indexOf(spec) + d + AIRCRAFT.length) % AIRCRAFT.length].id).filter(x => !Models.ready(x))
+    const next = () => { const x = queue.shift(); if (x && previewId === id) showPreview.idle = setTimeout(() => (window.requestIdleCallback || setTimeout)(() => Models.ensure(x).then(next)), 700) }
+    next()
     preview = Models.build(spec, { number: '01' })
     Models.animate(preview, { pitch: 0, roll: 0, gear: 1 })
     const R = spec.length * .6 + 1.6
@@ -340,12 +344,24 @@ const Game = (() => {
     if (a.crashed) return
     Effects.updateFlames(model, a, S.time)
     const q = a.quat, sp = a.spec
-    const tip = sp.wing.sec.at(-1), tipZ = tip[1] + tip[2] * .5 - sp.cgS
+    const P = model.userData.parts, wt = sp.wing.sec.at(-1)
+    const tip = P.tip || { x: sp.semi - .1, y: wt[3] || 0, z: wt[1] + wt[2] * .5 - sp.cgS }
     if (a.pos.y > 8200 && Math.random() < .9) for (const n of model.userData.parts.nozzles) Effects.puff(_v1.set(n.x, n.y, n.z + 4).applyQuaternion(q).add(a.pos), _v2.set(0, 0, 0), 'contrail', 1)
-    if (!a.onGround && a.ias > 70 && (a.gLoad > 5.5 || abs(a.alpha) > 14 * DEG))
-      for (const s of [-1, 1]) Effects.puff(_v1.set(s * (sp.semi - .1), tip[3] || 0, tipZ).applyQuaternion(q).add(a.pos), _v2.copy(a.vel).multiplyScalar(.97), 'vortex', 1)
-    if (!a.onGround && a.pos.y < 5000 && (a.gLoad > 7.5 || (a.mach > .96 && a.mach < 1.04)) && Math.random() < .35)
-      Effects.puff(_v1.set(rand(-sp.semi * .5, sp.semi * .5), .6, rand(-2, 3)).applyQuaternion(q).add(a.pos), _v2.copy(a.vel).multiplyScalar(.9), 'vapor', 1.4)
+    // Air condensing in the low-pressure cores of the wingtip vortices and over the wing under load:
+    // strongest in humid low-level air, with G and angle of attack; continuous trails, not dots.
+    const humid = clamp(1 - a.pos.y / 6000, 0, 1) * (World.state.weather > 0 ? 1.3 : 1)
+    const load = !a.onGround && a.ias > 60 ? max(smooth(3.5, 7.5, a.gLoad), smooth(10 * DEG, 22 * DEG, abs(a.alpha))) : 0
+    const tipK = load * humid
+    if (tipK > .05) {
+      const n = min(6, ceil(a.vel.length() * dt / 3))
+      for (const s of [-1, 1]) for (let i = 0; i < n; i++) Effects.puff(_v1.set(s * tip.x, tip.y, tip.z + i * 3).applyQuaternion(q).add(a.pos).addScaledVector(a.vel, -i / n * dt), _v2.copy(a.vel).multiplyScalar(.97), 'vortex', .5 + tipK)
+    }
+    if (P.vapor) {
+      const trans = a.mach > .9 && a.mach < 1.05 ? smooth(.9, .97, a.mach) * (1 - smooth(1.01, 1.05, a.mach)) : 0
+      const k = clamp(max(load * smooth(4.5, 8.5, max(a.gLoad, abs(a.alpha) / DEG / 2.5)), trans) * (.35 + humid), 0, 1)
+      P.vapor.visible = k > .02; P.vapor.material.uniforms.k.value += (k - P.vapor.material.uniforms.k.value) * min(1, dt * 8); P.vapor.material.uniforms.t.value = S.time
+    }
+    if (P.nav) { const night = World.state.tod && World.state.tod.night, ph = (S.time + (a.ai ? 0.37 : 0)) % 1.2; for (const L of P.nav) { const on = L.userData.strobe ? (ph < .06 || (ph > .16 && ph < .2)) : true; L.visible = on; L.scale.setScalar(L.userData.strobe ? 2.2 : (night ? 1.4 : .7)); L.material.opacity = L.userData.strobe ? 1 : (night ? 1 : .55) } }
     if (a.smoke > 0 && Math.random() < a.smoke * 1.5) Effects.puff(_v1.set(0, 0, sp.length * .35).applyQuaternion(q).add(a.pos), _v2.copy(a.vel).multiplyScalar(.2), 'damage', 1)
     if (a.fire > 0) { Effects.puff(_v1.set(0, 0, sp.length * .3).applyQuaternion(q).add(a.pos), _v2.copy(a.vel).multiplyScalar(.6), 'fire', 1.3) }
   }
@@ -465,7 +481,7 @@ const Game = (() => {
       if (S.rearm > 4 && S.rearm - dt <= 4) {
         Object.assign(a.stores, { ir: a.spec.ir, rdr: a.spec.rdr, gun: a.spec.gun, flares: 30, chaff: 30 }); a.fuel = a.spec.fuel * .9
         for (const k in a.health) a.health[k] = 100; a.fire = 0
-        for (const s of S.model.userData.parts.stores) s.visible = true
+        for (const s of S.model.userData.parts.stores) s.visible = !s.userData.lost
         HUD.message('Rearmed, refuelled and repaired', '#59ff8a', 4)
         if (S.mode === 'landing') end('Landing complete', true)
       }

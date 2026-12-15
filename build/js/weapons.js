@@ -75,6 +75,7 @@ const Weapons = (() => {
     if (model) {
       const st = model.userData.parts.stores.find(s => s.userData.kind === kind && s.visible)
       if (st) { st.visible = false; st.getWorldPosition(start) }
+      else if (model.userData.parts.bay) { model.updateMatrixWorld(); start = model.userData.parts.bay.clone().applyMatrix4(model.matrixWorld) }
     }
     const mesh = missileMesh(kind); scene.add(mesh)
     const m = {

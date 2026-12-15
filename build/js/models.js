@@ -388,10 +388,9 @@ const Models = (() => {
       const done = () => {
         const b64 = window.MODEL_DATA && MODEL_DATA[id]
         if (!b64) return resolve(false)
-        const bin = atob(b64), buf = new Uint8Array(bin.length)
-        for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i)
         delete MODEL_DATA[id]
-        new GLTFLoader().parse(buf.buffer, '', gltf => { try { glbCache[id] = prepareGLB(gltf.scene, AIRCRAFT_BY_ID[id]) } catch (e) { console.warn('model', id, e) } resolve(!!glbCache[id]) }, e => { console.warn('model', id, e); resolve(false) })
+        // Decode off the main thread's hot path (the browser decodes data: URLs asynchronously).
+        fetch('data:application/octet-stream;base64,' + b64).then(r => r.arrayBuffer()).catch(() => { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer }).then(buf => new GLTFLoader().parse(buf, '', gltf => { try { glbCache[id] = prepareGLB(gltf.scene, AIRCRAFT_BY_ID[id]) } catch (e) { console.warn('model', id, e) } resolve(!!glbCache[id]) }, e => { console.warn('model', id, e); resolve(false) }))
       }
       if (window.MODEL_DATA && MODEL_DATA[id]) return done()
       const s = document.createElement('script'); s.src = (window.MODEL_BASE || 'models/') + id + '.js'; s.onload = done; s.onerror = () => resolve(false)
@@ -443,13 +442,15 @@ const Models = (() => {
     scene.applyMatrix4(R)
   }
   function prepareGLB(scene, spec) {
+    scene.traverse(o => { if (STORE_RE.test(o.name || '')) o.visible = false })
     dropStrays(scene)
     if (GLB_ALIGN[spec.id]) alignPCA(scene)
     scene.updateMatrixWorld(true)
     // Gather all vertices in model space.
     const pts = [], v = new V3()
     scene.traverse(o => {
-      if (!o.isMesh || !o.visible) return
+      if (!o.isMesh) return
+      for (let q = o; q; q = q.parent) if (!q.visible) return
       const p = o.geometry.attributes.position, step = max(1, floor(p.count / 6000))
       for (let i = 0; i < p.count; i += step) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); pts.push(v.x, v.y, v.z) }
     })
@@ -484,10 +485,10 @@ const Models = (() => {
       if (o.isMesh) {
         o.castShadow = o.receiveShadow = true
         o.geometry.userData.shared = true
-        for (const m of [].concat(o.material)) { m.userData.shared = true; if (m.isMeshStandardMaterial) { m.envMap = env; m.envMapIntensity = .8 } }
+        for (const m of [].concat(o.material)) { m.userData.shared = true; if (m.isMeshStandardMaterial) { m.envMap = env; m.envMapIntensity = 1.05; m.roughness = min(m.roughness, .72) } }
       }
     })
-    holder.userData = { gearNames: gear.map(o => o.name), glassNames: glass.map(o => o.name), nozzles: findNozzles(tp, spec, -yAxis, -minZ - spec.cgS) }
+    holder.userData = { gearNames: gear.map(o => o.name), glassNames: glass.map(o => o.name), nozzles: findNozzles(tp, spec, -yAxis, -minZ - spec.cgS), pts: surfaceSamples(scene, ctr, q, k, -yAxis, -minZ - spec.cgS) }
     return holder
   }
   // Locate the real nozzle exits on an imported model: for each engine, the aftmost geometry inside a
@@ -502,10 +503,133 @@ const Models = (() => {
       let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, c = 0, rr = 0
       for (let i = 0; i < tp.length; i += 3) { const x = tp[i], y = tp[i + 1] + dy, z = tp[i + 2] + dz; if (z > zMax - .35 && (x - nx) ** 2 + (y - ny) ** 2 < R * R && (!nx || x * nx > 0)) { x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y); c++ } }
       const cx = c > 4 ? (x0 + x1) / 2 : nx, cy = c > 4 ? (y0 + y1) / 2 : ny
-      for (let i = 0; i < tp.length; i += 3) { const x = tp[i], y = tp[i + 1] + dy, z = tp[i + 2] + dz; if (z > zMax - .35 && (!nx || x * nx > 0)) { const d = Math.hypot(x - cx, y - cy); if (d < R * 1.2) rr = max(rr, d) } }
-      out.push({ x: cx, y: cy, z: zMax, r: clamp(rr * .85, n.r * .6, n.r * 1.2) })
+      const ds = []
+      for (let i = 0; i < tp.length; i += 3) { const x = tp[i], y = tp[i + 1] + dy, z = tp[i + 2] + dz; if (z > zMax - .2 && (!nx || x * nx > 0)) { const d = Math.hypot(x - cx, y - cy); if (d < R * 1.2) ds.push(d) } }
+      ds.sort((a, b) => a - b); rr = ds.length ? ds[floor(ds.length * .8)] : n.r
+      out.push({ x: cx, y: cy, z: zMax, r: clamp(rr * .92, n.r * .55, n.r * 1.1) })
     }
     return out
+  }
+  // Points spread over the model's visible surfaces (not just its vertices: low-poly wings have
+  // vertices only at root and tip), in final model coordinates. Used to measure the wing.
+  function surfaceSamples(scene, ctr, q, k, dy, dz) {
+    const out = [], a = new V3(), b = new V3(), c = new V3(), p = new V3(), e1 = new V3(), e2 = new V3()
+    const put = v => { p.copy(v).sub(ctr).applyQuaternion(q).multiplyScalar(k); out.push(p.x, p.y + dy, p.z + dz) }
+    scene.traverse(o => {
+      if (!o.isMesh) return
+      for (let x = o; x; x = x.parent) if (!x.visible) return
+      const pos = o.geometry.attributes.position, ix = o.geometry.index, n = ix ? ix.count : pos.count
+      const tri = Math.floor(n / 3), step = max(1, Math.floor(tri / 40000))
+      for (let t = 0; t < tri; t += step) {
+        const i0 = ix ? ix.getX(t * 3) : t * 3, i1 = ix ? ix.getX(t * 3 + 1) : t * 3 + 1, i2 = ix ? ix.getX(t * 3 + 2) : t * 3 + 2
+        a.fromBufferAttribute(pos, i0).applyMatrix4(o.matrixWorld); b.fromBufferAttribute(pos, i1).applyMatrix4(o.matrixWorld); c.fromBufferAttribute(pos, i2).applyMatrix4(o.matrixWorld)
+        const area = e1.subVectors(b, a).cross(e2.subVectors(c, a)).length() * .5 * k * k
+        const m = min(60, 1 + Math.floor(area / .03 * step))
+        e1.subVectors(b, a); e2.subVectors(c, a)
+        for (let j = 0; j < m; j++) { let u = Math.random(), v = Math.random(); if (u + v > 1) { u = 1 - u; v = 1 - v } put(b.copy(a).addScaledVector(e1, u).addScaledVector(e2, v)) }
+        if (out.length > 6e5) return
+      }
+    })
+    return new Float32Array(out)
+  }
+  // Measure the imported model's wing: tip span/height, and per spanwise station the chord
+  // (leading/trailing edge) with the upper and lower surface height. Mirrored (|x|) for density.
+  function wingGauge(P) {
+    let tipX = 0
+    for (let i = 0; i < P.length; i += 3) tipX = max(tipX, abs(P[i]))
+    let ty = 0, tn = 0, tz = 0
+    for (let i = 0; i < P.length; i += 3) if (abs(P[i]) > tipX - .4) { ty += P[i + 1]; tz += P[i + 2]; tn++ }
+    const tipY = tn ? ty / tn : 0, tipZ = tn ? tz / tn : 0
+    const chordAt = x => {
+      const zs = []
+      for (let i = 0; i < P.length; i += 3) { const y = P[i + 1]; if (abs(abs(P[i]) - x) < .18 && y > tipY - 1.6 && y < tipY + .9) zs.push(P[i + 2], y) }
+      if (zs.length < 12) return null
+      const idx = []; for (let i = 0; i < zs.length; i += 2) idx.push(i)
+      idx.sort((a, b) => zs[a] - zs[b])
+      let best = null, cur = { a: 0 }
+      for (let k = 1; k <= idx.length; k++) {
+        if (k === idx.length || zs[idx[k]] - zs[idx[k - 1]] > .5) {
+          const le = zs[idx[cur.a]], te = zs[idx[k - 1]]
+          if (!best || te - le > best.te - best.le) best = { a: cur.a, b: k - 1, le, te }
+          cur = { a: k }
+        }
+      }
+      let yb = 1e9, yt = -1e9
+      for (let k = best.a; k <= best.b; k++) { const y = zs[idx[k] + 1]; yb = min(yb, y); yt = max(yt, y) }
+      return { le: best.le, te: best.te, c: best.te - best.le, yBot: yb, yTop: yt }
+    }
+    // Lowest point of the airframe under a given spot (for fuselage pylons and weapon bays).
+    const bottomAt = (x, z, w = .35) => { let y = 1e9; for (let i = 0; i < P.length; i += 3) if (abs(P[i] - x) < w && abs(P[i + 2] - z) < .8) y = min(y, P[i + 1]); return y < 1e8 ? y : -1 }
+    let finTop = { x: 0, y: -1e9, z: 0 }
+    for (let i = 0; i < P.length; i += 3) if (P[i + 1] > finTop.y) finTop = { x: P[i], y: P[i + 1], z: P[i + 2] }
+    return { tipX, tipY, tipZ, chordAt, bottomAt, finTop }
+  }
+  const pylonMat = new T.MeshStandardMaterial({ color: '#8d9298', metalness: .3, roughness: .6 })
+  // Re-hang the game's stores on the measured wing so every missile sits on a pylon or rail.
+  function fitStores(group, spec, parts, W) {
+    const k = W.tipX / spec.semi, used = { '-1': [], '1': [] }
+    for (const m of parts.stores) {
+      const s = m.userData.side, kind = m.userData.kind
+      const tip = abs(m.position.x) > spec.semi - .05
+      if (m.userData.body) {
+        const x = m.position.x, z = m.position.z, y = W.bottomAt(x, z)
+        m.position.y = y - .24
+        continue
+      }
+      let x = tip ? W.tipX : clamp(abs(m.position.x) * k, .9, W.tipX - .5)
+      if (!tip) { while (used[s].some(u => abs(u - x) < .85) && x > 1.2) x -= .3; used[s].push(x) }
+      let ch = W.chordAt(tip ? W.tipX - .25 : x)
+      for (let tries = 0; !ch && tries < 6; tries++) { x -= .3; ch = W.chordAt(x) }
+      if (!ch) { m.visible = false; m.userData.lost = true; continue }
+      const z = ch.le + ch.c * (tip ? .4 : .5)
+      if (tip) m.position.set(s * (W.tipX + .1), W.tipY, z)
+      else {
+        m.position.set(s * x, ch.yBot - .36, z)
+        const py = new T.Mesh(new T.BoxGeometry(.08, .28, min(1.6, ch.c * .5)), pylonMat)
+        py.position.set(s * x, ch.yBot - .13, z); py.castShadow = true; group.add(py)
+      }
+    }
+    parts.bay = new V3(0, W.bottomAt(0, 0, .6) - .35, 0)
+  }
+  // Condensation over the wing (high G / high AoA in humid air): a soft sheet hugging the
+  // measured upper surface from the leading edge back over the first two thirds of the chord.
+  function vaporSheet(W) {
+    const pos = [], uv = [], idx = [], N = 9
+    for (const s of [-1, 1]) {
+      const base = pos.length / 3
+      for (let i = 0; i <= N; i++) {
+        const x = W.tipX * (.2 + .76 * i / N), ch = W.chordAt(x) || W.chordAt(x - .3)
+        const le = ch ? ch.le : 0, c = ch ? ch.c : 1, y = ch ? ch.yTop + .06 : W.tipY
+        pos.push(s * x, y, le + c * .05, s * x, y + .12, le + c * .7); uv.push(i / N, 0, i / N, 1)
+      }
+      for (let i = 0; i < N; i++) { const a = base + i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2) }
+    }
+    const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); g.setIndex(idx)
+    const mat = new T.ShaderMaterial({
+      uniforms: { k: { value: 0 }, t: { value: 0 } }, transparent: true, depthWrite: false, side: T.DoubleSide,
+      vertexShader: 'varying vec2 vUv; varying vec3 vP; void main(){ vUv = uv; vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform float k; uniform float t; varying vec2 vUv; varying vec3 vP;
+        float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
+        void main(){
+          float span = smoothstep(0.0, 0.15, vUv.x) * smoothstep(1.0, 0.75, vUv.x);
+          float chord = smoothstep(0.0, 0.12, vUv.y) * pow(1.0 - vUv.y, 1.4);
+          float w = n(vec2(vP.x * 2.2, vP.z * 1.3 - t * 18.0)) * .65 + n(vec2(vP.x * 6.0, vP.z * 4.0 - t * 30.0)) * .35;
+          float a = k * span * chord * smoothstep(.25, .75, w + k * .35);
+          if (a < .01) discard;
+          gl_FragColor = vec4(vec3(.96, .97, 1.0), a * .75);
+        }`
+    })
+    const m = new T.Mesh(g, mat); m.renderOrder = 7; m.frustumCulled = false; m.visible = false
+    return m
+  }
+  // Navigation lights: red (left) and green (right) wingtips, white tail; anti-collision strobes.
+  let navTex = null
+  function navLights(W) {
+    if (!navTex) { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.25, 'rgba(255,255,255,.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); navTex = new T.CanvasTexture(c) }
+    const mk = (col, x, y, z, strobe) => { const sp = new T.Sprite(new T.SpriteMaterial({ map: navTex, color: col, transparent: true, depthWrite: false, blending: T.AdditiveBlending, fog: false })); sp.position.set(x, y, z); sp.userData.strobe = strobe; sp.renderOrder = 9; return sp }
+    return [mk('#ff2a1a', -W.tipX - .05, W.tipY, W.tipZ, false), mk('#2aff5a', W.tipX + .05, W.tipY, W.tipZ, false), mk('#ffffff', W.finTop.x, W.finTop.y + .05, W.finTop.z, true),
+      mk('#ffffff', -W.tipX - .05, W.tipY, W.tipZ + .3, true), mk('#ffffff', W.tipX + .05, W.tipY, W.tipZ + .3, true)]
   }
   function attachGLB(group, spec, parts) {
     const src = glbCache[spec.id]
@@ -517,6 +641,13 @@ const Models = (() => {
     m.traverse(o => { if (src.userData.gearNames.includes(o.name) && o.name) gear.push(o); if (src.userData.glassNames.includes(o.name) && o.name) glass.push(o) })
     group.add(m)
     parts.glbGear = gear; parts.glbRoot = m
+    if (src.userData.pts) {
+      const W = src.userData.wing || (src.userData.wing = wingGauge(src.userData.pts))
+      fitStores(group, spec, parts, W)
+      parts.vapor = vaporSheet(W); group.add(parts.vapor)
+      parts.nav = navLights(W); group.add(...parts.nav)
+      parts.tip = { x: W.tipX, y: W.tipY, z: W.tipZ }
+    }
     return { root: m, glass }
   }
 
@@ -678,7 +809,7 @@ const Models = (() => {
         if (!kind) continue
         for (const s of [-1, 1]) {
           const m = new T.Mesh(missileGeometry(kind), missileMaterial)
-          if (o.body) m.position.set(s * o.body[0], -spec.body[4][3] - .25, o.body[1] - z0)
+          if (o.body) { m.position.set(s * o.body[0], -spec.body[4][3] - .25, o.body[1] - z0); m.userData.body = true }
           else {
             const st = wingStation(spec.wing, o.f)
             m.position.set(s * (st.x + (o.tip ? .12 : 0)), st.y - (o.tip ? 0 : .32), st.le + st.c * .55 - z0)

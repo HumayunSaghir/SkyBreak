@@ -1,0 +1,15 @@
+// Scene screenshots: node dev/_scene.cjs <map> <x> <y> <z> <yawDeg> <pitchDeg> <file>
+const { chromium } = require('playwright'), path = require('path'), { pathToFileURL } = require('url')
+const [map, x, y, z, yaw, pitch, file] = process.argv.slice(2)
+  ; (async () => {
+    const b = await chromium.launch({ channel: 'chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+    const p = await b.newPage({ viewport: { width: 1280, height: 720 } }); p.on('pageerror', e => console.log('ERR', e.message))
+    await p.addInitScript(() => localStorage.setItem('skybreak2', JSON.stringify({ quality: 2, tutorialDone: true })))
+    await p.goto(pathToFileURL(path.join(__dirname, '..', 'build', 'index.html')).href); await p.waitForFunction(() => !document.querySelector('#menu').hidden, null, { timeout: 30000 })
+    await p.evaluate(m => Game.start({ aircraft: 'f16c', mode: 'free', map: m, time: 1, weather: 0, assisted: true, difficulty: 0 }), +map)
+    await p.waitForFunction(() => Game.session, null, { timeout: 30000 })
+    await p.evaluate(([x, y, z, yaw, pitch]) => { const a = Game.session.player; a.pos.set(x, y, z); a.vel.set(0, 0, -150); a.onGround = false; Game.session.view = 'cockpit'; Game.session.player.crashed = false; window.__cam = [yaw, pitch] }, [+x, +y, +z, +yaw, +pitch])
+    await p.evaluate(([yaw, pitch]) => { for (let i = 0; i < 3; i++) Game._step(1 / 60); Input.state.look.x = yaw * Math.PI / 180; Input.state.look.y = pitch * Math.PI / 180; Game._step(1 / 60) }, [+yaw, +pitch])
+    await p.waitForTimeout(1500); await p.screenshot({ path: path.join(__dirname, file), quality: 85 })
+    await b.close()
+  })()
