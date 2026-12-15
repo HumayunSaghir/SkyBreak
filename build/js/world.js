@@ -188,8 +188,9 @@ const World = (() => {
           #endif
           vec4 t1=texture2D(detail,P.xz/53.), t2=texture2D(detail,P.xz/611.), t3=texture2D(detail,P.xz/4700.), t4=texture2D(detail,P.xz/13.);
           float nearK=1.-smoothstep(250.,1400.,dist);
-          float bx=texture2D(detail,(P.xz+vec2(2.,0.))/53.).r, bz=texture2D(detail,(P.xz+vec2(0.,2.))/53.).r;
-          wN=normalize(wN+vec3(t1.r-bx,0.,t1.r-bz)*3.*nearK);
+          // Fine bump and grain only where they can be seen (saves texture fetches on most of the screen).
+          if(nearK>0.){ float bx=texture2D(detail,(P.xz+vec2(2.,0.))/53.).r, bz=texture2D(detail,(P.xz+vec2(0.,2.))/53.).r;
+          wN=normalize(wN+vec3(t1.r-bx,0.,t1.r-bz)*3.*nearK); }
           float slope=1.-wN.y;
           bool islands=mapIndex>1.5&&mapIndex<2.5;
           // Ground cover: meadow with dry patches.
@@ -240,8 +241,8 @@ const World = (() => {
           col*=mix(1.,.93+.14*t4.r,nearK);
           // Close-up grain: grass/soil texture that only resolves at low level.
           float closeK=1.-smoothstep(40.,320.,dist);
-          vec4 t5=texture2D(detail,P.xz/3.7), t6=texture2D(detail,P.xz/1.13);
-          col*=mix(1.,(.9+.2*t5.g)*(.94+.12*t6.r),closeK);
+          if(closeK>0.){ vec4 t5=texture2D(detail,P.xz/3.7), t6=texture2D(detail,P.xz/1.13);
+          col*=mix(1.,(.9+.2*t5.g)*(.94+.12*t6.r),closeK); }
           diffuseColor.rgb*=col;`)
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal=normalize((viewMatrix*vec4(wN,0.)).xyz);')
         .replace('#include <fog_fragment>', `
@@ -521,7 +522,8 @@ const World = (() => {
     sun = new T.DirectionalLight(tod.light, tod.intensity * (1 - wx.clouds * .35))
     sun.castShadow = quality >= 2
     if (sun.castShadow) {
-      const s = quality === 3 ? 4096 : 2048
+      // The shadow frustum only spans ~90 m around the aircraft: 1024 px is ~9 cm a texel at High.
+      const s = quality === 3 ? 2048 : 1024
       sun.shadow.mapSize.set(s, s)
       const cam = sun.shadow.camera; cam.left = cam.bottom = -45; cam.right = cam.top = 45; cam.near = 1; cam.far = 600
       sun.shadow.bias = -.0004; sun.shadow.normalBias = .04

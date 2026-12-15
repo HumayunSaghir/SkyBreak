@@ -22,6 +22,8 @@ const Game = (() => {
   // ---- Menu preview scene ----
   menuScene.add(new T.HemisphereLight('#dbe8ff', '#4b4134', .9))
   const key = new T.DirectionalLight('#ffd6a8', 2.9); key.position.set(-30, 25, -20); key.castShadow = true
+  // Bias against self-shadow acne: thin surfaces (tail fins) otherwise flicker as the jet turns.
+  key.shadow.bias = -.0006; key.shadow.normalBias = .035
   key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 120 })
   menuScene.add(key)
   const rim = new T.DirectionalLight('#8fb7ff', 1.4); rim.position.set(25, 10, 30); menuScene.add(rim)
@@ -88,7 +90,9 @@ const Game = (() => {
 
   // ---- Resize / quality ----
   function resize() {
-    const pr = [.75, 1, min(1.25, devicePixelRatio), min(2, devicePixelRatio)][save.quality]
+    // High renders at CSS-pixel resolution with MSAA (measured: integrated GPUs hold 60+ fps);
+    // Ultra goes to the display's native density.
+    const pr = [.75, 1, 1, min(2, devicePixelRatio)][save.quality]
     renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight, false)
     camera.aspect = menuCam.aspect = innerWidth / innerHeight
     camera.updateProjectionMatrix(); menuCam.updateProjectionMatrix()
@@ -638,7 +642,8 @@ const Game = (() => {
     if (state === 'menu') renderMenu(dt)
     else if (S) {
       // Opt-in profiler (window.__prof = {}): accumulated ms per subsystem.
-      const P = window.__prof, tk = P ? (k, t0) => { P[k] = (P[k] || 0) + performance.now() - t0; return performance.now() } : () => 0
+      const P = window.__prof, tk = P ? (k, t0) => { const d = performance.now() - t0; P[k] = (P[k] || 0) + d; if (P.cur) P.cur[k] = d; return performance.now() } : () => 0
+      if (P) { if (P.cur) (P.log = P.log || []).push(P.cur); P.cur = { dt: dt * 1000 } }
       let t0 = P ? performance.now() : 0
       if (state === 'flying' || state === 'ending' || state === 'over') step(state === 'over' ? dt * .5 : dt)
       t0 = tk('step', t0)
@@ -671,5 +676,5 @@ const Game = (() => {
   }
 
   function boot() { resize(); requestAnimationFrame(frame) }
-  return { _orbit: (y, p) => { orbit.yaw = y; orbit.pitch = p; orbit.auto = false }, _ils: () => S && computeILS(S.player), _step: dt => { if (S) { step(dt); updateCamera(dt) } }, start, toMenu, pause, resume, boot, showPreview, resize, renderer, get state() { return state }, get session() { return S }, get _preview() { return preview && preview.userData.spec.id }, get _previewId() { return previewId }, end }
+  return { _orbit: (y, p) => { orbit.yaw = y; orbit.pitch = p; orbit.auto = false }, _ils: () => S && computeILS(S.player), _step: dt => { if (S) { step(dt); updateCamera(dt) } }, start, toMenu, pause, resume, boot, showPreview, resize, renderer, get state() { return state }, get session() { return S }, get _camera() { return camera }, get _menuScene() { return menuScene }, get _preview() { return preview && preview.userData.spec.id }, get _previewId() { return previewId }, end }
 })()

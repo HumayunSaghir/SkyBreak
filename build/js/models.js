@@ -410,6 +410,9 @@ const Models = (() => {
   // Hide small loose pieces that float well outside the airframe (display stands, labels, spare
   // weapons). Judged against the airframe's robust extent (2nd–98th percentile of its vertices), so
   // real tail fins, belly panels and nozzles far from the detailed cockpit are kept.
+  // Broken pieces in source models, hidden by name (found by inspection).
+  //  j20: a 49-vertex one-sided panel slicing through the right fin (dark wedge, flicker).
+  const BAD_PARTS = { j20: ['Material3_46'] }
   function dropStrays(scene) {
     scene.updateMatrixWorld(true)
     const parts = [], xs = [], ys = [], zs = [], v = new V3(); let total = 0
@@ -457,6 +460,7 @@ const Models = (() => {
   const breathe = () => new Promise(r => setTimeout(r, 0))
   async function prepareGLB(scene, spec) {
     scene.traverse(o => { if (STORE_RE.test(o.name || '')) o.visible = false })
+    if (BAD_PARTS[spec.id]) scene.traverse(o => { if (BAD_PARTS[spec.id].includes(o.name)) o.visible = false })
     dropStrays(scene)
     await breathe()
     if (GLB_ALIGN[spec.id]) alignPCA(scene)
@@ -500,7 +504,10 @@ const Models = (() => {
       if (o.isMesh) {
         o.castShadow = o.receiveShadow = true
         o.geometry.userData.shared = true
-        for (const m of [].concat(o.material)) { m.userData.shared = true; if (m.isMeshStandardMaterial) { m.envMap = env; m.envMapIntensity = .9; tameAlbedo(m) } }
+        for (const m of [].concat(o.material)) { m.userData.shared = true
+          // Anisotropic filtering: tiled skin textures on fins/wings seen edge-on otherwise shimmer.
+          for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap']) if (m[k]) m[k].anisotropy = rendererRef ? min(8, rendererRef.capabilities.getMaxAnisotropy()) : 4
+          if (m.isMeshStandardMaterial) { m.envMap = env; m.envMapIntensity = .9; tameAlbedo(m) } }
       }
     })
     await breathe()
