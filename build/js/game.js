@@ -556,7 +556,9 @@ const Game = (() => {
     }
     if (ev.type === 'tailstrike') { HUD.message('TAIL STRIKE', '#ffc24a', 2.5); Sound.fx.touchdown(-2, 60); S.cam.shake = .3 }
     if (ev.type === 'belly') { HUD.message('Belly landing!', '#ff4a3a', 3); S.cam.shake = .8 }
-    if (ev.type === 'stopped' && !S.ended) end('Belly landing — aircraft damaged', false)
+    if (ev.type === 'excursion') { HUD.message('RUNWAY EXCURSION', '#ff4a3a', 3); Sound.fx.touchdown(-3, ev.speed); S.cam.shake = max(S.cam.shake, .5) }
+    if (ev.type === 'gearCollapse') { HUD.message('Gear collapsed!', '#ff4a3a', 3); Sound.fx.touchdown(-4, 60); S.cam.shake = .8 }
+    if (ev.type === 'stopped' && !S.ended) end(ev.excursion ? 'Runway overrun — landing failed, aircraft damaged' : 'Belly landing — aircraft damaged', false)
     if (ev.type === 'crash') {
       S.crashPos = a.pos.clone()
       if (ev.explode) {

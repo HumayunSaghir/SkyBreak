@@ -45,6 +45,7 @@ class Aircraft {
   }
 
   reset(pos, heading, speed, onGround) {
+    this.excursion = false
     const sp = this.spec
     this.pos.copy(pos); this.nCmdF = undefined; this.turb = null
     this.quat.setFromEuler(_e.set(0, heading, 0, 'YXZ'))
@@ -130,7 +131,8 @@ class Aircraft {
     else this.ab = max(abWant, this.ab - dt * 2.5)
     if (abBefore < .08 && this.ab >= .08) ev.push({ type: 'abOn' })
     const n = clamp((this.rpm - .62) / .38, 0, 1)
-    const dry = sp.totalDry * 1000 * (.05 + .95 * pow(n, 2.5))
+    // Idle: a few percent of static thrust, eaten by inlet ram drag as airspeed builds.
+    const dry = sp.totalDry * 1000 * (.05 * max(0, 1 - M * 1.6) + .95 * pow(n, 2.5))
     let thrust = (flameout ? 0 : dry + this.ab * (sp.totalAB - sp.totalDry) * 1000)
     thrust *= pow(atm.sigma, .75) * (1 + M * (this.ab > .05 ? .32 : .12)) * (.4 + .6 * this.health.engine / 100)
     this.thrust = thrust
@@ -144,7 +146,7 @@ class Aircraft {
     if (gearBefore > 0 && this.gear <= 0) ev.push({ type: 'gearLocked', down: false })
     const flapCmd = this.gearDown && this.ias < 135 ? 1 : 0
     this.flaps = approach(this.flaps, flapCmd, 1.2, dt)
-    this.airbrake = approach(this.airbrake, !this.onGround && this.input.brake ? 1 : 0, 3, dt)
+    this.airbrake = approach(this.airbrake, this.input.brake ? 1 : 0, 3, dt)
     if (sp.swing) this.sweep = clamp((M - .55) * 1.2, 0, 1) * (48 * DEG)
 
     // ---- Aerodynamics ----
@@ -154,7 +156,7 @@ class Aircraft {
     const CL = this.cl(this.alpha) * groundEffect * swingLift * (.55 + .45 * min(this.health.wingL, this.health.wingR) / 100)
     const k = this.k0 * (1 + .6 * max(0, M - 1)) / groundEffect
     const CD = this.cd0 * waveDrag(M) * (1 + this.stores.ir * .02 + this.stores.rdr * .025) + k * CL * CL
-      + 1.05 * pow(abs(sin(this.alpha)), 3) + this.gear * .022 + this.flaps * .02 + this.airbrake * .06
+      + 1.05 * pow(abs(sin(this.alpha)), 3) + this.gear * .022 + this.flaps * .02 + this.airbrake * .085
     const L = q * this.S * CL, D = q * this.S * CD
     this.lift = L
     const F = new V3()
@@ -325,7 +327,7 @@ class Aircraft {
     const sp = this.spec, ev = this.events, bank = this.bank, pitch = this.pitchAngle, V = this.vel.length()
     const paved = Base.onPavement(this.pos.x, this.pos.z)
     const limit = sp.id === 'fa18e' || sp.id === 'f14' ? -7.5 : -5.5
-    if (!paved && V > 35) return this.crash('Landed off the runway', true)
+    if (!paved && V > 75) return this.crash('Landed off the runway', true)
     if (abs(bank) > 11 * DEG) return this.crash('Wingtip struck the runway', true)
     if (pitch < -3 * DEG) { this.gearBroken = true; return this.crash('Nose gear collapsed', V > 40) }
     if (vy < limit * 1.5) return this.crash('Hard impact', true)
@@ -362,7 +364,8 @@ class Aircraft {
     const W = m * G0, Ly = F.y + W // vertical aero + thrust force
     const normal = max(0, W - Ly)
     // Rolling friction, wheel brakes with anti-skid, sliding on the belly.
-    const braking = this.gearBroken ? .45 : .022 + (this.input.brake ? .5 : 0) + (paved ? 0 : .08)
+    // Off the paved surface the wheels plough through grass and soil.
+    const braking = this.gearBroken ? (paved ? .45 : .6) : .022 + (this.input.brake ? .5 : 0) + (paved ? 0 : .22)
     const ax = (F.dot(fh)) / m - sign(vf) * braking * normal / m
     const before = vf
     vf += ax * dt
@@ -387,9 +390,17 @@ class Aircraft {
     this.settle(g)
     this.vhatPrev.copy(vhat)
     this.groundSpeed = abs(vf)
-    if (!paved && abs(vf) > 30 && !this.gearBroken) { this.crash('Runway excursion', true); return }
-    if (this.gearBroken && abs(vf) < 1) { this.events.push({ type: 'stopped', belly: true }); }
-    if (Base.hit(p, 2)) { this.crash('Collision with airfield structure', true); return }
+    // Leaving the runway: rough ground damages the aircraft and may fold the gear; only a really
+    // fast excursion destroys it.
+    if (!paved && abs(vf) > 3) {
+      const gs = abs(vf)
+      if (!this.excursion) { this.excursion = true; this.events.push({ type: 'excursion', speed: gs }) }
+      if (gs > 75) { this.crash('Runway excursion at high speed', true); return }
+      this.health.hull = max(5, this.health.hull - gs * .08 * dt)
+      if (!this.gearBroken && gs > 25 && Math.random() < dt * (gs - 20) / 25) { this.gearBroken = true; this.gearDown = false; this.health.hull -= 12; this.events.push({ type: "gearCollapse" }) }
+    }
+    if ((this.gearBroken || this.excursion) && abs(vf) < 1) this.events.push({ type: 'stopped', belly: this.gearBroken, excursion: !!this.excursion })
+    if (Base.hit(p, 2)) { this.crash('Collision with airfield structure', abs(vf) > 25); return }
     // Lift-off when the wings carry the aircraft.
     if (Ly > W * 1.01 && !this.gearBroken) {
       this.onGround = false; this.weightOnWheels = false; this.nCmdF = undefined
