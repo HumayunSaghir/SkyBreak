@@ -242,12 +242,12 @@ const Effects = (() => {
     const fx = d.fx, night = World.state.tod && World.state.tod.night
     const fl = .82 + .36 * Math.random()
     fx.core.position.copy(d.pos); fx.halo.position.copy(d.pos)
-    fx.core.scale.setScalar(2.4 * burn * fl); fx.core.material.opacity = min(1, burn * 1.2)
-    fx.halo.scale.setScalar((night ? 16 : 9) * burn * (.9 + .2 * Math.random())); fx.halo.material.opacity = (night ? .5 : .28) * burn
+    fx.core.scale.setScalar(3.2 * burn * fl); fx.core.material.opacity = min(1, burn * 1.2)
+    fx.halo.scale.setScalar((night ? 18 : 12) * burn * (.9 + .2 * Math.random())); fx.halo.material.opacity = (night ? .5 : .28) * burn
     if (burn > .05) {
       // Trail: puffs spaced ≤1.2 m along the path travelled this frame.
-      const seg = tmpP.copy(d.pos).sub(fx.prev), L = seg.length(), n = min(10, max(1, ceil(L / 1.2)))
-      for (let i = 1; i <= n; i++) smoke.emit(tmpV.copy(fx.prev).addScaledVector(seg, i / n), _fv.set(rand(-.6, .6), rand(.2, .9), rand(-.6, .6)), rand(3.5, 6.5), (1 + rand(0, .5)) * (.6 + .4 * burn), 2.8, [.96, .96, .97, .5 * burn], [.97, .97, .98, 0], .4, .35)
+      const seg = tmpP.copy(d.pos).sub(fx.prev), L = seg.length(), n = min(14, max(1, ceil(L / 1.2)))
+      for (let i = 1; i <= n; i++) smoke.emit(tmpV.copy(fx.prev).addScaledVector(seg, i / n), _fv.set(rand(-.6, .6), rand(.2, .9), rand(-.6, .6)), rand(3.5, 6.5), (1.7 + rand(0, .7)) * (.6 + .4 * burn), 3.2, [.97, .97, .98, .7 * burn], [.97, .97, .98, 0], .4, .35)
       if (Math.random() < dt * 22 * burn) fire.emit(d.pos, _fv.set(rand(-3, 3), rand(-6, -1), rand(-3, 3)), rand(.3, .7), .5, -.3, C.spark, C.sparkEnd, .8, -9.8)
       if (Math.random() < dt * 30) fire.emit(d.pos, _fv.set(0, 0, 0), .12, 3.2 * burn, -4, C.flare, C.flareEnd, 0, 0)
     }

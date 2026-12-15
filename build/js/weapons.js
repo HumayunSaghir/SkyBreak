@@ -90,10 +90,10 @@ const Weapons = (() => {
 
   function dispense(a) {
     if (a.stores.flares <= 0) return false
-    // Dispense program: two pairs, 0.25 s apart, fired down and outboard from the rear fuselage.
-    const pairs = min(2, ceil(a.stores.flares / 2))
+    // Dispense program: three pairs, 0.2 s apart, fired down and outboard from the rear fuselage.
+    const pairs = min(3, ceil(a.stores.flares / 2))
     a.stores.flares = max(0, a.stores.flares - pairs * 2); a.stores.chaff = max(0, a.stores.chaff - 1)
-    for (let p = 0; p < pairs; p++) for (const s of [-1, 1]) decoys.push({ type: 'flare', pos: a.pos.clone(), vel: a.vel.clone(), t: 0, owner: a, side: s, wait: p * .25 + (s > 0 ? .04 : 0), ejected: false })
+    for (let p = 0; p < pairs; p++) for (const s of [-1, 1]) decoys.push({ type: 'flare', pos: a.pos.clone(), vel: a.vel.clone(), t: 0, owner: a, side: s, wait: p * .2 + (s > 0 ? .04 : 0), ejected: false })
     decoys.push({ type: 'chaff', pos: a.pos.clone(), vel: a.vel.clone().multiplyScalar(.3), t: 0, owner: a })
     // Each missile tracking this aircraft may be seduced.
     for (const m of missiles) {
@@ -155,11 +155,12 @@ const Weapons = (() => {
           // Ejected from the dispenser bay: under the rear fuselage, kicked down and outboard.
           const a = d.owner, fwd = a.axis(FWD, _v1), down = a.axis(UP, _v2).negate(), right = a.axis(RIGHT, _v3)
           d.pos.copy(a.pos).addScaledVector(fwd, -a.spec.length * .28).addScaledVector(down, .9).addScaledVector(right, d.side * .5)
-          d.vel.copy(a.vel).addScaledVector(down, rand(26, 34)).addScaledVector(right, d.side * rand(10, 16)).addScaledVector(fwd, -rand(4, 10))
+          d.vel.copy(a.vel).addScaledVector(down, rand(7, 11)).addScaledVector(right, d.side * rand(20, 28)).addScaledVector(fwd, -rand(2, 6))
           d.ejected = true
         }
-        // Light, draggy pellet: sheds airspeed within a second or two, then falls.
-        d.vel.multiplyScalar(exp(-dt * (d.t < 1.2 ? 1.7 : .9))); d.vel.y -= G0 * dt * .9; d.pos.addScaledVector(d.vel, dt)
+        // MJU-7-class cartridge (~0.4 kg, ~13 cm² frontal): quadratic drag, ~9 g of deceleration at
+        // 240 m/s, so it trails back over a second or two while gravity bends it down.
+        const sp = d.vel.length(); d.vel.multiplyScalar(1 / (1 + .0016 * sp * dt)); d.vel.y -= G0 * dt; d.pos.addScaledVector(d.vel, dt)
         const burn = smooth(0, .08, d.t) * (1 - smooth(3.1, 3.9, d.t))
         Effects.flareVisual(d, dt, burn)
         if (d.t > 4) { Effects.flareRemove(d); decoys.splice(i, 1) }
