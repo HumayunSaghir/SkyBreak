@@ -90,12 +90,10 @@ const Weapons = (() => {
 
   function dispense(a) {
     if (a.stores.flares <= 0) return false
-    a.stores.flares = max(0, a.stores.flares - 2); a.stores.chaff = max(0, a.stores.chaff - 1)
-    const up = a.axis(UP, new V3()), right = a.axis(RIGHT, new V3())
-    for (const s of [-1, 1]) {
-      const v = a.vel.clone().multiplyScalar(.85).addScaledVector(up, -25).addScaledVector(right, s * 18)
-      decoys.push({ type: 'flare', pos: a.pos.clone(), vel: v, t: 0, owner: a })
-    }
+    // Dispense program: two pairs, 0.25 s apart, fired down and outboard from the rear fuselage.
+    const pairs = min(2, ceil(a.stores.flares / 2))
+    a.stores.flares = max(0, a.stores.flares - pairs * 2); a.stores.chaff = max(0, a.stores.chaff - 1)
+    for (let p = 0; p < pairs; p++) for (const s of [-1, 1]) decoys.push({ type: 'flare', pos: a.pos.clone(), vel: a.vel.clone(), t: 0, owner: a, side: s, wait: p * .25 + (s > 0 ? .04 : 0), ejected: false })
     decoys.push({ type: 'chaff', pos: a.pos.clone(), vel: a.vel.clone().multiplyScalar(.3), t: 0, owner: a })
     // Each missile tracking this aircraft may be seduced.
     for (const m of missiles) {
@@ -151,9 +149,24 @@ const Weapons = (() => {
     // Decoys.
     for (let i = decoys.length - 1; i >= 0; i--) {
       const d = decoys[i]; d.t += dt
+      if (d.type === 'flare') {
+        if (d.wait > 0) { d.wait -= dt; d.t = 0; continue }
+        if (!d.ejected) {
+          // Ejected from the dispenser bay: under the rear fuselage, kicked down and outboard.
+          const a = d.owner, fwd = a.axis(FWD, _v1), down = a.axis(UP, _v2).negate(), right = a.axis(RIGHT, _v3)
+          d.pos.copy(a.pos).addScaledVector(fwd, -a.spec.length * .28).addScaledVector(down, .9).addScaledVector(right, d.side * .5)
+          d.vel.copy(a.vel).addScaledVector(down, rand(26, 34)).addScaledVector(right, d.side * rand(10, 16)).addScaledVector(fwd, -rand(4, 10))
+          d.ejected = true
+        }
+        // Light, draggy pellet: sheds airspeed within a second or two, then falls.
+        d.vel.multiplyScalar(exp(-dt * (d.t < 1.2 ? 1.7 : .9))); d.vel.y -= G0 * dt * .9; d.pos.addScaledVector(d.vel, dt)
+        const burn = smooth(0, .08, d.t) * (1 - smooth(3.1, 3.9, d.t))
+        Effects.flareVisual(d, dt, burn)
+        if (d.t > 4) { Effects.flareRemove(d); decoys.splice(i, 1) }
+        continue
+      }
       d.vel.y -= G0 * dt * .6; d.vel.multiplyScalar(1 - 1.2 * dt); d.pos.addScaledVector(d.vel, dt)
-      if (d.type === 'flare') { Effects.puff(d.pos, _v1.set(0, 0, 0), 'flare', 1); if (Math.random() < .5) Effects.puff(d.pos, _v1.set(0, 1, 0), 'flareSmoke') }
-      if (d.t > (d.type === 'flare' ? 4 : 6)) decoys.splice(i, 1)
+      if (d.t > 6) decoys.splice(i, 1)
     }
     // Missiles.
     for (const m of missiles) {
@@ -233,6 +246,6 @@ const Weapons = (() => {
 
   function threatsTo(a) { return missiles.filter(m => !m.dead && !m.lost && m.target === a) }
   function init(sc) { scene = sc }
-  function clear() { for (const m of missiles) kill(m); missiles = []; decoys = [] }
+  function clear() { for (const m of missiles) kill(m); for (const d of decoys) Effects.flareRemove(d); missiles = []; decoys = [] }
   return { init, clear, update, fireGun, fireMissile, dispense, canRadarLock, irSeeker, gunFor, bulletHit, threatsTo, damage, get missiles() { return missiles }, get decoys() { return decoys } }
 })()

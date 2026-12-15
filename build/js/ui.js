@@ -127,7 +127,7 @@ const UI = (() => {
   function mission() {
     seg($('#modeSeg'), MODES.map(m => ({ id: m.id, html: `<b>${m.name}</b><small>${m.desc}</small>` })), sel.mode, id => { sel.mode = id; mission() })
     $('#modeDesc').textContent = MODES.find(m => m.id === sel.mode).desc
-    seg($('#mapSeg'), MAPS.map((m, i) => ({ html: '<span>' + m.name + '</span>', bg: mapThumb(i) })), save.map, i => { save.map = i; store(); mission() })
+    seg($('#mapSeg'), MAPS.map((m, i) => ({ html: '<span>' + m.name + '</span>', bg: 'url(img/map-' + i + '.jpg), ' + mapThumb(i) })), save.map, i => { save.map = i; store(); mission() })
     seg($('#timeSeg'), TIMES, save.time, i => { save.time = i; store(); mission() })
     seg($('#wxSeg'), WEATHER, save.weather, i => { save.weather = i; store(); mission() })
     seg($('#fmSeg'), [{ id: 'assisted', name: 'Assisted' }, { id: 'realistic', name: 'Realistic' }], save.model, id => { save.model = id; store(); mission() })
@@ -135,7 +135,7 @@ const UI = (() => {
     $('#diffBox').style.display = sel.mode === 'combat' ? '' : 'none'
   }
 
-  // Map thumbnails: small terrain views painted once from each theatre's palette.
+  // Map thumbnails: rendered views of each theatre (img/map-N.jpg, made by dev/thumbs.cjs); the painted palette view is the fallback.
   const thumbCache = {}
   function mapThumb(i) {
     if (thumbCache[i]) return thumbCache[i]

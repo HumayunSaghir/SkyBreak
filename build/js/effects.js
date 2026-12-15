@@ -191,26 +191,28 @@ const Effects = (() => {
   // secondary blasts (fuel cells, ammunition) and a shower of burning fragments.
   function explosion(pos, vel, size = 1, ground = false, secondary = true) {
     const k = size
-    const sh = new T.Mesh(shockGeo, new T.MeshBasicMaterial({ color: '#fff2d8', transparent: true, opacity: .55, depthWrite: false, blending: T.AdditiveBlending }))
-    sh.position.copy(pos); sh.scale.setScalar(2 * k); scene.add(sh); shocks.push({ m: sh, t: 0, k })
-    for (let i = 0; i < 12 * k; i++) { tmpV.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(6 * k).addScaledVector(vel, .3); fire.emit(pos, tmpV, rand(.15, .3), rand(14, 22) * k, 30 * k, [1, .97, .85, 1], [1, .6, .2, 0], 0, 0) }
-    fragments(pos, vel, round(rand(8, 14) * k), 70 * k, .7)
-    if (secondary && k >= .8) for (let i = 0; i < 2 + floor(k * 2); i++) pending.push({ t: rand(.2, .9), pos: pos.clone().add(tmpV.set(rand(-1, 1), rand(-.5, 1), rand(-1, 1)).multiplyScalar(6 * k)), vel: vel.clone().multiplyScalar(.5), k: k * rand(.3, .5) })
-    if (onBlast) onBlast(pos, k)
-    for (let i = 0; i < 46 * k; i++) {
-      tmpV.set(rand(-1, 1), rand(-.6, 1), rand(-1, 1)).normalize().multiplyScalar(rand(8, 45) * k).addScaledVector(vel, .35)
-      fire.emit(pos, tmpV, rand(.5, 1.4), rand(6, 14) * k, rand(10, 24) * k, C.fire, C.fireEnd, 2.2, 4)
+    // Brief white-orange flash (a fraction of a second), not a glowing dome.
+    for (let i = 0; i < 6 * k; i++) { tmpV.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(4 * k).addScaledVector(vel, .3); fire.emit(pos, tmpV, rand(.08, .16), rand(7, 11) * k, 18 * k, [1, .95, .8, 1], [1, .55, .2, 0], 0, 0) }
+    // Fuel fireball: short-lived, rolls outward then up, darkening into soot.
+    for (let i = 0; i < 26 * k; i++) {
+      tmpV.set(rand(-1, 1), rand(-.5, 1), rand(-1, 1)).normalize().multiplyScalar(rand(5, 24) * k).addScaledVector(vel, .4)
+      fire.emit(pos, tmpV, rand(.45, 1.1), rand(4, 9) * k, rand(5, 11) * k, [1, .68, .3, .95], [.45, .1, .03, 0], 2.6, 5)
     }
-    for (let i = 0; i < 40 * k; i++) {
-      tmpV.set(rand(-1, 1), rand(-.2, 1), rand(-1, 1)).normalize().multiplyScalar(rand(4, 22) * k).addScaledVector(vel, .25)
-      smoke.emit(pos, tmpV, rand(3, 7), rand(8, 14) * k, rand(5, 11) * k, C.smokeDark, C.smokeDarkEnd, 1, 2.5)
+    // Heavy black/brown smoke that lingers and drifts up.
+    for (let i = 0; i < 34 * k; i++) {
+      tmpV.set(rand(-1, 1), rand(-.2, 1), rand(-1, 1)).normalize().multiplyScalar(rand(3, 14) * k).addScaledVector(vel, .25)
+      smoke.emit(pos, tmpV, rand(4, 9), rand(6, 11) * k, rand(4, 8) * k, [.1, .09, .08, .8], [.32, .3, .29, 0], 1.2, 2)
     }
-    for (let i = 0; i < 60; i++) {
-      tmpV.set(rand(-1, 1), rand(-.3, 1), rand(-1, 1)).normalize().multiplyScalar(rand(40, 120)).addScaledVector(vel, .5)
-      fire.emit(pos, tmpV, rand(.6, 1.8), rand(.6, 1.3), 0, C.spark, C.sparkEnd, .6, -9.8)
+    // A few sparks and pieces of debris.
+    for (let i = 0; i < 24; i++) {
+      tmpV.set(rand(-1, 1), rand(-.3, 1), rand(-1, 1)).normalize().multiplyScalar(rand(30, 90)).addScaledVector(vel, .5)
+      fire.emit(pos, tmpV, rand(.4, 1.2), rand(.4, .9), 0, C.spark, C.sparkEnd, 1.2, -9.8)
     }
-    if (ground) for (let i = 0; i < 30 * k; i++) { tmpV.set(rand(-1, 1), rand(.2, 1.2), rand(-1, 1)).multiplyScalar(rand(10, 30)); smoke.emit(pos, tmpV, rand(3, 6), 10, 9, C.dust, C.dustEnd, 1.2, 1) }
-    flash.position.copy(pos); flash.intensity = 4e5 * k; flash.userData.t = 0
+    fragments(pos, vel, round(rand(4, 8) * k), 45 * k, .6)
+    if (secondary && k >= .8 && Math.random() < .6) pending.push({ t: rand(.3, .9), pos: pos.clone().add(tmpV.set(rand(-1, 1), rand(-.5, 1), rand(-1, 1)).multiplyScalar(4 * k)), vel: vel.clone().multiplyScalar(.5), k: k * rand(.25, .4) })
+    if (ground) for (let i = 0; i < 24 * k; i++) { tmpV.set(rand(-1, 1), rand(.2, 1.2), rand(-1, 1)).multiplyScalar(rand(8, 24)); smoke.emit(pos, tmpV, rand(3, 6), 8, 8, C.dust, C.dustEnd, 1.2, 1) }
+    if (onBlast) onBlast(pos, k * .6)
+    flash.position.copy(pos); flash.color.set('#ffaa55'); flash.intensity = 6e4 * k; flash.userData.t = 0
   }
   function splash(pos) { for (let i = 0; i < 80; i++) { tmpV.set(rand(-1, 1) * 8, rand(15, 45), rand(-1, 1) * 8); smoke.emit(pos, tmpV, rand(1.5, 3.5), 4, 6, C.water, C.waterEnd, .8, -9.8) } }
   function sparks(pos, vel, n = 10) { for (let i = 0; i < n; i++) { tmpV.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(30).addScaledVector(vel, .8); fire.emit(pos, tmpV, rand(.2, .6), .5, 0, C.spark, C.sparkEnd, 1, -9.8) } }
@@ -227,6 +229,33 @@ const Effects = (() => {
     else if (kind === 'dust') smoke.emit(pos, vel, rand(1, 2), 2 * size, 4, C.dust, C.dustEnd, 1.5, .5)
     else if (kind === 'tyre') smoke.emit(pos, vel, rand(.8, 1.6), 1.2, 3, [.8, .8, .8, .5], [.85, .85, .85, 0], 1.5, .2)
   }
+
+  // Decoy flare visuals: white-hot magnesium core with a flickering halo, dripping sparks and a
+  // dense white smoke trail laid continuously along its path. Physics lives in Weapons.
+  let flareTex = null
+  function flareVisual(d, dt, burn) {
+    if (!d.fx) {
+      if (!flareTex) flareTex = canvasTexture(64, 64, g => { const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.18, 'rgba(255,250,235,.95)'); gr.addColorStop(.42, 'rgba(255,210,150,.28)'); gr.addColorStop(1, 'rgba(255,180,110,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64) }, false)
+      const mk = (col, op) => { const sp = new T.Sprite(new T.SpriteMaterial({ map: flareTex, color: col, transparent: true, opacity: op, depthWrite: false, blending: T.AdditiveBlending, fog: false })); scene.add(sp); return sp }
+      d.fx = { core: mk('#ffffff', 1), halo: mk('#ffc890', .35), prev: d.pos.clone() }
+    }
+    const fx = d.fx, night = World.state.tod && World.state.tod.night
+    const fl = .82 + .36 * Math.random()
+    fx.core.position.copy(d.pos); fx.halo.position.copy(d.pos)
+    fx.core.scale.setScalar(2.4 * burn * fl); fx.core.material.opacity = min(1, burn * 1.2)
+    fx.halo.scale.setScalar((night ? 16 : 9) * burn * (.9 + .2 * Math.random())); fx.halo.material.opacity = (night ? .5 : .28) * burn
+    if (burn > .05) {
+      // Trail: puffs spaced ≤1.2 m along the path travelled this frame.
+      const seg = tmpP.copy(d.pos).sub(fx.prev), L = seg.length(), n = min(10, max(1, ceil(L / 1.2)))
+      for (let i = 1; i <= n; i++) smoke.emit(tmpV.copy(fx.prev).addScaledVector(seg, i / n), _fv.set(rand(-.6, .6), rand(.2, .9), rand(-.6, .6)), rand(3.5, 6.5), (1 + rand(0, .5)) * (.6 + .4 * burn), 2.8, [.96, .96, .97, .5 * burn], [.97, .97, .98, 0], .4, .35)
+      if (Math.random() < dt * 22 * burn) fire.emit(d.pos, _fv.set(rand(-3, 3), rand(-6, -1), rand(-3, 3)), rand(.3, .7), .5, -.3, C.spark, C.sparkEnd, .8, -9.8)
+      if (Math.random() < dt * 30) fire.emit(d.pos, _fv.set(0, 0, 0), .12, 3.2 * burn, -4, C.flare, C.flareEnd, 0, 0)
+    }
+    fx.prev.copy(d.pos)
+    if (night && flash.intensity < 2e3 * burn) { flash.position.copy(d.pos); flash.color.set('#ffe2b8'); flash.intensity = 2e3 * burn }
+  }
+  function flareRemove(d) { if (!d.fx) return; for (const sp of [d.fx.core, d.fx.halo]) { scene.remove(sp); sp.material.dispose() } d.fx = null }
+  const _fv = new V3()
 
   // Gun rounds: tracers with ballistic drop; returns ids for hit tests.
   function tracer(pos, vel, owner) { tracers.userData.list.push({ p: pos.clone(), v: vel.clone(), t: 0, owner }) }
@@ -326,5 +355,5 @@ const Effects = (() => {
   }
 
   const _qf = new Q4()
-  return { set onBlast(f) { onBlast = f }, fragments, init, resize, update, explosion, splash, sparks, puff, tracer, breakUp, wreck, attachFlames, updateFlames, clear, get tracerList() { return tracers.userData.list } }
+  return { flareVisual, flareRemove, set onBlast(f) { onBlast = f }, fragments, init, resize, update, explosion, splash, sparks, puff, tracer, breakUp, wreck, attachFlames, updateFlames, clear, get tracerList() { return tracers.userData.list } }
 })()

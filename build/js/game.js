@@ -152,7 +152,7 @@ const Game = (() => {
     const elev = opts.map === 2 ? 4 : 0
     Base.build(scene, opts.time === 3, elev)
     Effects.init(scene, quality); Weapons.init(scene)
-    Effects.onBlast = (p, k) => { if (S) { const d = p.distanceTo(camera.position); S.cam.shake = max(S.cam.shake, clamp(k * 1.2 * (1 - d / (900 * k)), 0, 1.2)) } }
+    Effects.onBlast = (p, k) => { if (S) { const d = p.distanceTo(camera.position); S.cam.shake = max(S.cam.shake, clamp(k * .8 * (1 - d / (700 * k)), 0, .7)) } }
     renderer.shadowMap.enabled = quality >= 2
     renderer.toneMappingExposure = opts.time === 3 ? .85 : 1
     camera.clearViewOffset()
@@ -500,7 +500,7 @@ const Game = (() => {
     const st = S.weapon === 'ir' ? seekerTarget() : null
     S.seekerTarget = st; S.seekerState = st ? Weapons.irSeeker(a, st) : 0
     const all = [a, ...S.enemies.map(e => e.a)]
-    Weapons.update(dt, all, camera.position, ev => { if (ev.target === a) { S.cam.shake = .6; HUD.message('MISSILE HIT', '#ff4a3a', 2) } })
+    Weapons.update(dt, all, camera.position, ev => { if (ev.target === a) { S.cam.shake = .4; HUD.message('MISSILE HIT', '#ff4a3a', 2) } })
     Effects.update(dt, camera.position, Weapons.bulletHit(all))
     // Models follow physics.
     if (!a.crashed) { S.model.position.copy(a.pos); S.model.quaternion.copy(a.quat); Models.animate(S.model, { pitch: a.input.pitch, roll: a.input.roll, gear: a.gear, aoa: a.alpha, sweep: a.sweep }) }
@@ -556,7 +556,7 @@ const Game = (() => {
         Sound.fx.explosion(5, 1.6)
         Effects.breakUp(S.model, a.vel)
       }
-      S.cam.shake = 1
+      S.cam.shake = .6
       end(S.ejected ? 'Ejected safely' : ev.reason, false)
     }
   }

@@ -296,7 +296,10 @@ class Aircraft {
       this.touchdown(env, g, vy); return
     }
     // Other airframe points: nose, tail, wingtips, belly.
-    const pts = [[0, -.2, this.extent.nose], [0, 0, this.extent.tail], [-sp.semi, 0, 0], [sp.semi, 0, 0], [0, -1, 0]]
+    // Airframe clearances are tuned against the nominal gear height; a model with its own (shorter) gear
+    // shifts the origin, not the clearances.
+    const dy = sp.gear.h0 !== undefined ? sp.gear.h0 - sp.gear.h : 0
+    const pts = [[0, dy - .2, this.extent.nose], [0, dy, this.extent.tail], [-sp.semi, dy, 0], [sp.semi, dy, 0], [0, dy - 1, 0]]
     for (const [x, y, z] of pts) {
       const wp = _v1.set(x, y, z).applyQuaternion(this.quat).add(p)
       const gh = this.groundHeight(wp.x, wp.z)
@@ -342,7 +345,7 @@ class Aircraft {
 
   settle(g) {
     // Place the aircraft so the main wheels rest on the ground.
-    const wy = this.gearBroken ? -1.0 : _v1.copy(this.wheels[1]).applyQuaternion(this.quat).y
+    const wy = this.gearBroken ? -1.0 + (this.spec.gear.h0 !== undefined ? this.spec.gear.h0 - this.spec.gear.h : 0) : _v1.copy(this.wheels[1]).applyQuaternion(this.quat).y
     this.pos.y = g - wy
   }
 

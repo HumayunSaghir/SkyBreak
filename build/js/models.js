@@ -500,6 +500,12 @@ const Models = (() => {
     })
     holder.userData = { gearNames: gear.map(o => o.name), glassNames: glass.map(o => o.name), pts: surfaceSamples(scene, ctr, q, k, -yAxis, -minZ - spec.cgS) }
     if (!gear.length) holder.userData.gearNames = splitGear(holder, spec, holder.userData.pts)
+    // Own landing gear: its wheels define the ride height, so physics matches what is drawn.
+    if (holder.userData.gearNames.length) {
+      holder.updateMatrixWorld(true); let yb = 1e9
+      holder.traverse(o => { if (o.isMesh && holder.userData.gearNames.some(n => { for (let q = o; q; q = q.parent) if (q.name === n) return true; return false })) yb = min(yb, new T.Box3().setFromObject(o).min.y) })
+      if (yb < -.5 && yb > -4) { if (spec.gear.h0 === undefined) spec.gear.h0 = spec.gear.h; spec.gear.h = +(-yb).toFixed(3) }
+    }
     holder.userData.nozzles = NOZ_SURF[spec.id] ? findNozzles(holder.userData.pts, spec) : findNozzlesV(tp, spec, -yAxis, -minZ - spec.cgS)
     return holder
   }
@@ -694,12 +700,13 @@ const Models = (() => {
   // Re-hang the game's stores on the measured wing so every missile sits on a pylon or rail.
   function fitStores(group, spec, parts, W) {
     const k = W.tipX / spec.semi, used = { '-1': [], '1': [] }
+    const floorY = -spec.gear.h + .55   // stores keep ground clearance with the gear down
     for (const m of parts.stores) {
       const s = m.userData.side, kind = m.userData.kind
       const tip = abs(m.position.x) > spec.semi - .05
       if (m.userData.body) {
         const x = m.position.x, z = m.position.z, y = W.bottomAt(x, z)
-        m.position.y = y - .24
+        m.position.y = max(y - .24, floorY)
         continue
       }
       let x = tip ? W.tipX : clamp(abs(m.position.x) * k, .9, W.tipX - .5)
@@ -710,9 +717,13 @@ const Models = (() => {
       const z = ch.le + ch.c * (tip ? .4 : .5)
       if (tip) m.position.set(s * (W.tipX + .1), W.tipY, z)
       else {
-        m.position.set(s * x, ch.yBot - .36, z)
-        const py = new T.Mesh(new T.BoxGeometry(.08, .28, min(1.6, ch.c * .5)), pylonMat)
-        py.position.set(s * x, ch.yBot - .13, z); py.castShadow = true; group.add(py)
+        const y = max(ch.yBot - .36, floorY)
+        m.position.set(s * x, y, z)
+        const top = ch.yBot + .01, bot = y + .12
+        if (top - bot > .05) {
+          const py = new T.Mesh(new T.BoxGeometry(.08, top - bot, min(1.6, ch.c * .5)), pylonMat)
+          py.position.set(s * x, (top + bot) / 2, z); py.castShadow = true; group.add(py)
+        }
       }
     }
     parts.bay = new V3(0, W.bottomAt(0, 0, .6) - .35, 0)

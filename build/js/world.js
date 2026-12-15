@@ -48,9 +48,9 @@ const World = (() => {
     let h
     switch (mapIndex) {
       case 0: h = 260 + max(0, r - .95) * 1550 + n * 180; break
-      case 1: { const raw = 140 + n * 330 + max(0, r - 1.2) * 300; const step = floor(raw / 110) * 110; h = step + smooth(.72, 1, (raw - step) / 110) * 110; break }
+      case 1: { const raw = 140 + n * 330 + max(0, r - 1.2) * 300; const step = floor(raw / 110) * 110; h = step + smooth(.84, 1, (raw - step) / 110) * 110; break }
       case 2: h = n * 330 - 120 + max(0, r - 1.25) * 380; break
-      default: h = 120 + n * 230 + max(0, r - 1.05) * 700
+      default: h = 120 + n * 230 + max(0, r - 1.0) * 1250
     }
     const cap = max(0, (abs(z) - 1500) * .022)
     h = lerp(min(h, cap), h, corridor(x, z))
@@ -75,9 +75,9 @@ const World = (() => {
     float terrainHeight(vec2 p){
       vec2 nr=tnoise(p); float n=nr.x,r=nr.y,h;
       if(mapIndex<.5) h=260.+max(0.,r-.95)*1550.+n*180.;
-      else if(mapIndex<1.5){float raw=140.+n*330.+max(0.,r-1.2)*300.;float st=floor(raw/110.)*110.;h=st+smoothRange(.72,1.,(raw-st)/110.)*110.;}
+      else if(mapIndex<1.5){float raw=140.+n*330.+max(0.,r-1.2)*300.;float st=floor(raw/110.)*110.;h=st+smoothRange(.84,1.,(raw-st)/110.)*110.;}
       else if(mapIndex<2.5) h=n*330.-120.+max(0.,r-1.25)*380.;
-      else h=120.+n*230.+max(0.,r-1.05)*700.;
+      else h=120.+n*230.+max(0.,r-1.)*1250.;
       float cap=max(0.,(abs(p.y)-1500.)*.022);
       h=mix(min(h,cap),h,corridor(p));
       return mix(mapIndex>1.5&&mapIndex<2.5?4.:0.,h,baseMask(p));
@@ -223,7 +223,20 @@ const World = (() => {
           float sn=smoothstep(snowLine-70.,snowLine+70.,h+(t2.g-.5)*420.+(t1.r-.5)*50.-slope*380.)*(1.-smoothstep(.5,.72,slope))*(1.-forest*.85);
           col=mix(col,palette[3]*(.93+.07*t1.r),sn);
           if(islands){ float b=max(smoothstep(3.,9.,h+(t1.r-.5)*5.),1.-baseMask(P.xz)); col=mix(palette[4]*(.88+.2*t1.r)*(h<1.5?.78:1.),col,b); }
-          if(mapIndex>.5&&mapIndex<1.5) col*=.9+.16*sin(h*.085+t2.g*1.5)*smoothstep(.12,.3,slope);
+          if(mapIndex>.5&&mapIndex<1.5){
+            // Canyon: banded sedimentary strata on every cliff and terrace face; varnished caprock.
+            float band=h/34.+t2.g*.5+t1.r*.15, bw=.5+.5*sin(band*6.2832);
+            vec3 strata=mix(mix(palette[2]*.9,palette[1],smoothstep(.15,.7,bw)),palette[6]*1.05,smoothstep(.8,1.,bw)*.45);
+            strata*=.88+.24*t1.a;
+            col=mix(col,strata,smoothstep(.1,.28,slope));
+            col*=1.-.18*smoothstep(.6,.9,t3.g)*(1.-smoothstep(.03,.1,slope));
+          }
+          if(mapIndex>2.5){
+            // Arctic: wind-blown snow sheds off ridges and steep faces, exposing dark rock; sastrugi texture.
+            float bare=smoothstep(.09,.2,slope+(t2.r-.5)*.12)+smoothstep(.66,.76,t3.b*.7+t2.g*.3)*.7;
+            col=mix(col,palette[2]*(.55+.45*t1.a),clamp(bare,0.,1.)*.9);
+            col*=mix(vec3(1.),vec3(.9,.95,1.04),smoothstep(.4,.7,t2.b));
+          }
           col*=mix(1.,.93+.14*t4.r,nearK);
           // Close-up grain: grass/soil texture that only resolves at low level.
           float closeK=1.-smoothstep(40.,320.,dist);
