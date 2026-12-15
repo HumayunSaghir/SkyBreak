@@ -27,9 +27,11 @@ for (const id of Object.keys(src)) {
     textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [+process.env.TEX || 1024, +process.env.TEX || 1024], quality: 82 }),
     quantize()
   )
+  let after = 0
+  for (const m of doc.getRoot().listMeshes()) for (const p of m.listPrimitives()) { const ix = p.getIndices(); after += (ix ? ix.getCount() : p.getAttribute('POSITION').getCount()) / 3 }
   const glb = Buffer.from(await io.writeBinary(doc))
   fs.writeFileSync(path.join(root, 'build/models', id + '.js'), `(window.MODEL_DATA = window.MODEL_DATA || {})[${JSON.stringify(id)}] = '${glb.toString('base64')}'\n`)
-  console.log(id.padEnd(8), (fs.statSync(raw).size / 1048576).toFixed(1) + ' MB ->', (glb.length / 1048576).toFixed(2) + ' MB', Math.round(tris) + ' tris', ratio < 1 ? '(simplified)' : '')
+  console.log(id.padEnd(8), (fs.statSync(raw).size / 1048576).toFixed(1) + ' MB ->', (glb.length / 1048576).toFixed(2) + ' MB', Math.round(tris) + ' -> ' + Math.round(after) + ' tris', 'tex', doc.getRoot().listTextures().length)
 }
 // Manifest of what is packed, with credits.
 const man = {}

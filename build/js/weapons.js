@@ -218,6 +218,7 @@ const Weapons = (() => {
   function detonate(m, miss, camPos, onEvent) {
     const t = m.target
     Effects.explosion(m.pos, t && t.vel ? t.vel : m.vel, .9)
+    if (t && !t.decoy && miss < 25) Effects.fragments(t.pos, t.vel, 6, 40, .5)
     Sound.fx.explosion(m.pos.distanceTo(camPos), .9)
     if (t && !t.decoy) {
       const dmg = miss < 4 ? 140 : lerp(110, 35, (miss - 4) / (m.def.fuze - 4)) * (Math.random() < m.def.pk ? 1 : .5)

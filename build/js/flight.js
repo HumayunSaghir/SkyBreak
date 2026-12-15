@@ -198,11 +198,11 @@ class Aircraft {
 
     // Pilot G-induced loss of consciousness (realistic mode, player only).
     if (!this.ai && !env.assisted) {
-      const stress = this.gLoad > 5 ? (this.gLoad - 5) / 4 : this.gLoad < -2 ? (-2 - this.gLoad) / 2 : -0.5
-      this.gStress = clamp(this.gStress + stress * dt * .35, 0, 1.4)
-      this.blackout = smooth(.55, 1.2, this.gStress)
+      const stress = this.gLoad > 6.5 ? (this.gLoad - 6.5) / 4 : this.gLoad < -2.5 ? (-2.5 - this.gLoad) / 2 : -0.6
+      this.gStress = clamp(this.gStress + stress * dt * .22, 0, 1.4)
+      this.blackout = smooth(.7, 1.3, this.gStress)
       if (this.blackout > .98) pin *= .1
-    } else this.blackout = smooth(7.5, 11, this.gLoad) * .5
+    } else this.blackout = smooth(8.5, 12, this.gLoad) * .28
 
     let aCmd
     if (fbw) {

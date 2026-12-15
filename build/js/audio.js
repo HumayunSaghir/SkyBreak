@@ -35,12 +35,22 @@ const Sound = (() => {
   // Ground reflection: an image source below the ground (second delay + panner). Interference
   // between the direct and reflected sound gives the sweeping 'phasing' of a real flyby.
   function addReflection(node, dest) {
-    node.rGain = gain(.42); node.rF = filter('lowpass', 2600, .5); node.delay2 = ctx.createDelay(8); node.pan2 = makePanner(40)
+    node.rGain = gain(.28); node.rF = filter('lowpass', 1800, .5); node.delay2 = ctx.createDelay(8); node.pan2 = makePanner(40)
     chain(node.absorb, node.rF, node.rGain, node.delay2, node.pan2, dest)
   }
   let camRef = null, lastView = null, camJump = false
   const prevCam = new V3()
-  const SOUND = 343
+  const SOUND = 343, LEAD = .12
+  // Delay automation: each frame re-plans a linear ramp from the current delay to the value
+  // predicted LEAD seconds ahead. The slope (= Doppler pitch) stays continuous even when frames
+  // arrive late, so there is no warble or zipper noise; jumps are hard-set only on camera cuts.
+  function rampDelay(param, now, cur, target, slope, hard) {
+    if (hard) { param.cancelScheduledValues(now); param.setValueAtTime(target, now); return target }
+    const fut = clamp(target + slope * LEAD, .0005, 7.9)
+    const next = max(fut, cur - LEAD * .95)          // delay may shrink at most 0.95 s/s (20x pitch)
+    param.cancelScheduledValues(now); param.setValueAtTime(cur, now); param.linearRampToValueAtTime(next, now + LEAD)
+    return cur
+  }
   // Physical propagation: delay = distance / c. Changing the delay continuously produces the
   // correct Doppler shift; a source approaching faster than sound is silent until it passes.
   function propagate(node, src, cam, dt, snap) {
@@ -48,20 +58,24 @@ const Sound = (() => {
     snap = snap || camJump
     const vr = node.lastD == null || snap ? 0 : (d - node.lastD) / max(dt, 1e-3)
     node.vr = (node.vr || 0) * .8 + (isFinite(vr) ? vr : 0) * .2
-    const target = min(7.5, d / SOUND)
-    if (snap || node.lastD == null) { node.delay.delayTime.cancelScheduledValues(t); node.delay.delayTime.setValueAtTime(target, t); node.cur = target }
-    else { node.cur = max(target, (node.cur ?? target) - dt * .95); node.delay.delayTime.setTargetAtTime(node.cur, t, .03) }
+    const target = min(7.5, d / SOUND), hard = snap || node.lastD == null
+    // Current delay = where last frame's ramp has got to by now.
+    if (!hard) node.cur = node.cur + (node.next - node.cur) * clamp((t - node.t0) / LEAD, 0, 1)
+    node.cur = rampDelay(node.delay.delayTime, t, node.cur ?? target, target, node.vr / SOUND, hard)
+    node.next = max(clamp(target + node.vr / SOUND * LEAD, .0005, 7.9), node.cur - LEAD * .95); node.t0 = t
     node.lastD = d
     if (node.delay2) {
       const gy = World.surfaceAt(cam.position.x, cam.position.z)
       const ry = 2 * gy - src.pos.y, d2 = Math.hypot(src.pos.x - cam.position.x, ry - cam.position.y, src.pos.z - cam.position.z)
-      const t2 = min(7.5, d2 / SOUND)
-      if (snap || node.cur2 == null) { node.delay2.delayTime.cancelScheduledValues(t); node.delay2.delayTime.setValueAtTime(t2, t); node.cur2 = t2 }
-      else { node.cur2 = max(t2, node.cur2 - dt * .95); node.delay2.delayTime.setTargetAtTime(node.cur2, t, .03) }
+      const t2 = min(7.5, d2 / SOUND), h2 = hard || node.cur2 == null
+      const vr2 = h2 || node.lastD2 == null ? 0 : (d2 - node.lastD2) / max(dt, 1e-3); node.vr2 = (node.vr2 || 0) * .8 + (isFinite(vr2) ? vr2 : 0) * .2; node.lastD2 = d2
+      if (!h2) node.cur2 = node.cur2 + (node.next2 - node.cur2) * clamp((t - node.t02) / LEAD, 0, 1)
+      node.cur2 = rampDelay(node.delay2.delayTime, t, node.cur2 ?? t2, t2, node.vr2 / SOUND, h2)
+      node.next2 = max(clamp(t2 + node.vr2 / SOUND * LEAD, .0005, 7.9), node.cur2 - LEAD * .95); node.t02 = t
       const p2 = node.pan2
       if (p2.positionX) { p2.positionX.setTargetAtTime(src.pos.x, t, .02); p2.positionY.setTargetAtTime(ry, t, .02); p2.positionZ.setTargetAtTime(src.pos.z, t, .02) }
       // Reflection fades when the source is high above (grazing angle gets steep, ground absorbs).
-      P(node.rGain.gain, .42 * clamp(1 - (src.pos.y - gy) / 900, .15, 1), .1)
+      P(node.rGain.gain, .28 * clamp(1 - (src.pos.y - gy) / 900, .15, 1), .1)
     }
     const p = node.pan
     if (p.positionX) { p.positionX.setTargetAtTime(src.pos.x, t, .02); p.positionY.setTargetAtTime(src.pos.y, t, .02); p.positionZ.setTargetAtTime(src.pos.z, t, .02) }
@@ -222,13 +236,26 @@ const Sound = (() => {
     },
     gearLock() { thump(80, .18, .8); burst({ kind: 'white', dur: .08, f0: 3000, f1: 1200, type: 'bandpass', q: 2, vol: .4 }) },
     missile() { burst({ kind: 'white', dur: 1.6, f0: 6000, f1: 400, type: 'bandpass', q: .5, vol: 1.2 }); burst({ kind: 'brown', dur: 2.2, f0: 300, f1: 40, vol: 1.6 }) },
-    flare() { for (let i = 0; i < 2; i++) burst({ kind: 'white', dur: .12, f0: 4000, f1: 1500, type: 'highpass', vol: .5, delay: i * .12 }) },
+    // Countermeasure salvo: per cartridge a pyrotechnic crack, the dispenser's mechanical thunk
+    // through the airframe, then the magnesium flare's ignition hiss fading as it falls away.
+    flare() {
+      for (let i = 0; i < 3; i++) {
+        const d = i * .11 + Math.random() * .02
+        burst({ kind: 'white', dur: .045, f0: 3200, f1: 1400, q: 1.2, type: 'bandpass', vol: .75, delay: d })
+        thump(150, .07, .55, d); thump(62, .14, .4, d + .005)
+        burst({ kind: 'pink', dur: .7, f0: 7000, f1: 2600, type: 'highpass', vol: .16, delay: d + .03 })
+        burst({ kind: 'crackle', dur: .5, f0: 5000, f1: 1500, type: 'bandpass', vol: .1, delay: d + .05 })
+      }
+    },
     hit() { burst({ kind: 'white', dur: .18, f0: 2500, f1: 300, vol: 1.2 }); thump(110, .15, .6) },
     explosion(dist = 0, size = 1) {
       const d = max(1, dist), delay = min(2.5, d / 343), vol = clamp(size * 2.2 * 300 / (d + 300), .03, 2.2), lp = clamp(5000 * 400 / (d + 400), 250, 5000)
-      burst({ kind: 'brown', dur: 2.6 * size, f0: lp, f1: 40, vol, delay })
-      burst({ kind: 'white', dur: .5, f0: lp, f1: 200, vol: vol * .6, delay })
-      thump(38, 1.4, vol * .9, delay)
+      // Sharp blast front, a deep body, then rolling rumble and crackling debris.
+      burst({ kind: 'white', dur: .09, f0: min(9000, lp * 1.8), f1: 900, vol: vol * .9, delay })
+      thump(46, .5, vol, delay); thump(28, 1.8, vol * .8, delay + .02)
+      burst({ kind: 'brown', dur: 3.2 * size, f0: lp, f1: 35, vol: vol * .9, delay: delay + .03 })
+      burst({ kind: 'pink', dur: 1.2, f0: lp, f1: 180, vol: vol * .45, delay: delay + .05 })
+      burst({ kind: 'crackle', dur: 1.6 * size, f0: min(6000, lp), f1: 400, type: 'bandpass', vol: vol * .35, delay: delay + .25 })
     },
     boom(dist = 500, size = 1) {
       // N-wave: two sharp pressure jumps ~0.1-0.2 s apart, followed by rumble.
@@ -251,7 +278,7 @@ const Sound = (() => {
       const snap = view !== lastView; lastView = view
       const pr = propagate(eng, a, camRef, dt, snap)
       const ext = inCockpit ? 0 : 1.7 * pr.silent
-      if (snap) { eng.ext.gain.cancelScheduledValues(t); eng.ext.gain.setValueAtTime(0, t); eng.ext.gain.setTargetAtTime(ext, t + .05, .08) }
+      if (snap || camJump) { eng.ext.gain.cancelScheduledValues(t); eng.ext.gain.setValueAtTime(0, t); eng.ext.gain.setTargetAtTime(ext, t + .05, .08) }
       else P(eng.ext.gain, ext, .05)
       P(eng.cock.gain, inCockpit ? 1 : 0, .05); P(eng.windC.gain, inCockpit ? 1 : 0, .05)
       P(eng.gF.gain, pr.front, .05); P(eng.gA.gain, pr.aft, .05)

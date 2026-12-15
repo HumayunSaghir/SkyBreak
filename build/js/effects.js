@@ -2,6 +2,9 @@
 'use strict'
 const Effects = (() => {
   let scene, smoke, fire, tracers, flash, debris = [], wrecks = [], flames = [], projScale = 600, quality = 2
+  let frags = [], shocks = [], pending = [], onBlast = null
+  const fragGeo = new T.BoxGeometry(1, 1, 1), shockGeo = new T.SphereGeometry(1, 24, 12)
+  const fragMats = ['#3b3e42', '#5c6066', '#24262a', '#7a7d80'].map(c => new T.MeshStandardMaterial({ color: c, metalness: .6, roughness: .55 }))
 
   function sprite(soft) {
     return canvasTexture(64, 64, (g) => {
@@ -175,8 +178,25 @@ const Effects = (() => {
     flare: [1, .95, .8, 1], flareEnd: [1, .6, .3, 0], water: [.9, .95, 1, .8], waterEnd: [.9, .95, 1, 0], dust: [.55, .5, .42, .6], dustEnd: [.6, .55, .5, 0]
   }
 
-  function explosion(pos, vel, size = 1, ground = false) {
+  // Burning fragments: small tumbling pieces on ballistic paths trailing fire and smoke.
+  function fragments(pos, vel, n, speed = 60, burn = .6) {
+    for (let i = 0; i < n; i++) {
+      const m = new T.Mesh(fragGeo, fragMats[i % 4]), sz = rand(.15, .9)
+      m.scale.set(sz * rand(.6, 2.2), sz * rand(.05, .3), sz * rand(.6, 1.8)); m.position.copy(pos); m.castShadow = true
+      scene.add(m)
+      frags.push({ m, v: tmpV.set(rand(-1, 1), rand(-.3, 1.1), rand(-1, 1)).normalize().multiplyScalar(rand(.3, 1) * speed).addScaledVector(vel, .6).clone(), w: new V3(rand(-12, 12), rand(-12, 12), rand(-12, 12)), t: 0, life: rand(2.5, 6), burn: Math.random() < burn, drag: rand(.4, 1.4) })
+    }
+  }
+  // Fireball sequence: blast flash, expanding shock sphere, main fireball, rolling smoke,
+  // secondary blasts (fuel cells, ammunition) and a shower of burning fragments.
+  function explosion(pos, vel, size = 1, ground = false, secondary = true) {
     const k = size
+    const sh = new T.Mesh(shockGeo, new T.MeshBasicMaterial({ color: '#fff2d8', transparent: true, opacity: .55, depthWrite: false, blending: T.AdditiveBlending }))
+    sh.position.copy(pos); sh.scale.setScalar(2 * k); scene.add(sh); shocks.push({ m: sh, t: 0, k })
+    for (let i = 0; i < 12 * k; i++) { tmpV.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(6 * k).addScaledVector(vel, .3); fire.emit(pos, tmpV, rand(.15, .3), rand(14, 22) * k, 30 * k, [1, .97, .85, 1], [1, .6, .2, 0], 0, 0) }
+    fragments(pos, vel, round(rand(8, 14) * k), 70 * k, .7)
+    if (secondary && k >= .8) for (let i = 0; i < 2 + floor(k * 2); i++) pending.push({ t: rand(.2, .9), pos: pos.clone().add(tmpV.set(rand(-1, 1), rand(-.5, 1), rand(-1, 1)).multiplyScalar(6 * k)), vel: vel.clone().multiplyScalar(.5), k: k * rand(.3, .5) })
+    if (onBlast) onBlast(pos, k)
     for (let i = 0; i < 46 * k; i++) {
       tmpV.set(rand(-1, 1), rand(-.6, 1), rand(-1, 1)).normalize().multiplyScalar(rand(8, 45) * k).addScaledVector(vel, .35)
       fire.emit(pos, tmpV, rand(.5, 1.4), rand(6, 14) * k, rand(10, 24) * k, C.fire, C.fireEnd, 2.2, 4)
@@ -223,9 +243,16 @@ const Effects = (() => {
       parts.push({ obj, v: vel.clone().add(new V3(rand(-1, 1), rand(-.2, 1), rand(-1, 1)).multiplyScalar(spin)), w: new V3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(rand(2, 7)), t: 0, burning: burning && Math.random() < .6, rest: false })
     }
     const P = model.userData.parts
+    if (P.glbRoot) {
+      const semi = model.userData.spec ? model.userData.spec.semi : 5, cands = []
+      P.glbRoot.traverse(o => { if (o.isMesh && o.visible) { const c = new T.Box3().setFromObject(o).getCenter(new V3()); model.worldToLocal(c); if (abs(c.x) > semi * .4 || c.z > 3.5) cands.push(o) } })
+      for (const o of cands.slice(0, 14)) if (Math.random() < .75) detach(o, 22)
+    }
     for (const m of [...P.wingMeshes, ...P.stabs, ...P.canards, ...P.finMeshes, ...P.wings]) if (m.parent) detach(m, 18)
     for (const m of P.stores) if (m.parent) detach(m, 10)
     detach(model, 4)
+    parts.at(-1).w.multiplyScalar(.6)
+    fragments(parts.at(-1).obj.position, vel, 16, 45, .8)
     parts.at(-1).burning = true; parts.at(-1).main = true
     debris.push(...parts)
   }
@@ -239,6 +266,17 @@ const Effects = (() => {
 
   function update(dt, camPos, hitTest) {
     smoke.update(dt); fire.update(dt)
+    for (let i = pending.length - 1; i >= 0; i--) { const p = pending[i]; p.t -= dt; p.pos.addScaledVector(p.vel, dt); if (p.t <= 0) { pending.splice(i, 1); explosion(p.pos, p.vel, p.k, false, false); Sound.fx.explosion(p.pos.distanceTo(camPos), p.k) } }
+    for (let i = shocks.length - 1; i >= 0; i--) { const s = shocks[i]; s.t += dt; s.m.scale.setScalar((2 + s.t * 220) * s.k); s.m.material.opacity = .55 * max(0, 1 - s.t / .22); if (s.t > .22) { scene.remove(s.m); s.m.material.dispose(); shocks.splice(i, 1) } }
+    for (let i = frags.length - 1; i >= 0; i--) {
+      const f = frags[i]; f.t += dt
+      f.v.y -= G0 * dt; f.v.multiplyScalar(1 - f.drag * .25 * dt); f.m.position.addScaledVector(f.v, dt)
+      const w = f.w.length(); f.m.quaternion.multiply(_qf.setFromAxisAngle(tmpV.copy(f.w).divideScalar(w), w * dt))
+      if (f.burn && f.t < f.life * .8 && Math.random() < dt * 40) { puff(f.m.position, tmpV.set(0, 1, 0), 'fire', .5); if (Math.random() < .5) smoke.emit(f.m.position, tmpV.set(0, 1.5, 0), rand(1.5, 3), 1.2, 3, C.smokeDark, C.smokeDarkEnd, .3, 1) }
+      const g = World.surfaceAt(f.m.position.x, f.m.position.z)
+      if (f.m.position.y < g + .1) { f.m.position.y = g + .1; if (f.v.length() > 8) { puff(f.m.position, tmpV.set(0, 3, 0), 'dust', .8); f.v.y = abs(f.v.y) * .3; f.v.multiplyScalar(.45); f.w.multiplyScalar(.5) } else { f.v.set(0, 0, 0); f.w.set(0, 0, 0) } }
+      if (f.t > f.life + 20) { scene.remove(f.m); frags.splice(i, 1) }
+    }
     if (flash.intensity > 0) { flash.userData.t += dt; flash.intensity = max(0, flash.intensity * exp(-dt * 7)); if (flash.intensity < 50) flash.intensity = 0 }
     // Tracers.
     const L = tracers.userData.list, buf = tracers.userData.buf
@@ -280,9 +318,13 @@ const Effects = (() => {
     smoke && smoke.clear(); fire && fire.clear()
     if (tracers) tracers.userData.list.length = 0
     for (const d of debris) { scene.remove(d.obj); disposeTree(d.obj) }
+    for (const f of frags) scene.remove(f.m)
+    for (const s of shocks) { scene.remove(s.m); s.m.material.dispose() }
+    frags = []; shocks = []; pending = []
     for (const w of wrecks) if (w.scorch) { scene.remove(w.scorch); w.scorch.geometry.dispose() }
     debris = []; wrecks = []; flames = []
   }
 
-  return { init, resize, update, explosion, splash, sparks, puff, tracer, breakUp, wreck, attachFlames, updateFlames, clear, get tracerList() { return tracers.userData.list } }
+  const _qf = new Q4()
+  return { set onBlast(f) { onBlast = f }, fragments, init, resize, update, explosion, splash, sparks, puff, tracer, breakUp, wreck, attachFlames, updateFlames, clear, get tracerList() { return tracers.userData.list } }
 })()

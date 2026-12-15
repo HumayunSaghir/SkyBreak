@@ -14,6 +14,7 @@ const [mode = 'free', ac = 'f16c', map = '0', secs = '40', script = 'takeoff', v
     await p.waitForTimeout(2500)
     await p.screenshot({ path: path.join(__dirname, 'g-menu.jpg'), quality: 70 })
     await p.evaluate(([mode, ac, map, diff, assist]) => Game.start({ aircraft: ac, mode, map: +map, time: 1, weather: 0, assisted: assist, difficulty: diff }), [mode, ac, map, +(process.env.DIFF||0), process.env.REAL ? false : true])
+    await p.waitForFunction(() => Game.session, null, { timeout: 30000 })
     if (view !== 'chase') await p.evaluate(v => { const [vv, lx] = v.split(':'); Game.session.view = vv; Input.state.look.x = +(lx || 0) }, view)
     // Drive the simulation with a fixed time step independent of the slow software renderer.
     const log = await p.evaluate(async ([secs, script]) => {

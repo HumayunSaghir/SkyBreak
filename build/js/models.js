@@ -487,17 +487,36 @@ const Models = (() => {
         for (const m of [].concat(o.material)) { m.userData.shared = true; if (m.isMeshStandardMaterial) { m.envMap = env; m.envMapIntensity = .8 } }
       }
     })
-    holder.userData = { gearNames: gear.map(o => o.name), glassNames: glass.map(o => o.name) }
+    holder.userData = { gearNames: gear.map(o => o.name), glassNames: glass.map(o => o.name), nozzles: findNozzles(tp, spec, -yAxis, -minZ - spec.cgS) }
     return holder
+  }
+  // Locate the real nozzle exits on an imported model: for each engine, the aftmost geometry inside a
+  // tube around the spec's engine axis, re-centred on the ring found there. Flames attach to these.
+  function findNozzles(tp, spec, dy, dz) {
+    const out = []
+    for (const n of spec.nozzles || []) for (const s of n.x ? [-1, 1] : [1]) {
+      const nx = n.x * s, ny = n.y || 0, R = n.r * 1.1
+      let zMax = -1e9
+      for (let i = 0; i < tp.length; i += 3) { const x = tp[i], y = tp[i + 1] + dy; if ((x - nx) ** 2 + (y - ny) ** 2 < R * R) zMax = max(zMax, tp[i + 2] + dz) }
+      if (zMax < -1e8) { out.push(null); continue }
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, c = 0, rr = 0
+      for (let i = 0; i < tp.length; i += 3) { const x = tp[i], y = tp[i + 1] + dy, z = tp[i + 2] + dz; if (z > zMax - .35 && (x - nx) ** 2 + (y - ny) ** 2 < R * R && (!nx || x * nx > 0)) { x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y); c++ } }
+      const cx = c > 4 ? (x0 + x1) / 2 : nx, cy = c > 4 ? (y0 + y1) / 2 : ny
+      for (let i = 0; i < tp.length; i += 3) { const x = tp[i], y = tp[i + 1] + dy, z = tp[i + 2] + dz; if (z > zMax - .35 && (!nx || x * nx > 0)) { const d = Math.hypot(x - cx, y - cy); if (d < R * 1.2) rr = max(rr, d) } }
+      out.push({ x: cx, y: cy, z: zMax, r: clamp(rr * .85, n.r * .6, n.r * 1.2) })
+    }
+    return out
   }
   function attachGLB(group, spec, parts) {
     const src = glbCache[spec.id]
     if (!src) return false
+    const nz = src.userData.nozzles || []
+    parts.nozzles = parts.nozzles.map((n, i) => nz[i] ? Object.assign({}, n, nz[i], { flat: n.flat }) : n)
     const m = src.clone(true)
     const gear = [], glass = []
     m.traverse(o => { if (src.userData.gearNames.includes(o.name) && o.name) gear.push(o); if (src.userData.glassNames.includes(o.name) && o.name) glass.push(o) })
     group.add(m)
-    parts.glbGear = gear
+    parts.glbGear = gear; parts.glbRoot = m
     return { root: m, glass }
   }
 

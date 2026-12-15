@@ -352,13 +352,13 @@ const HUD = (() => {
     if (!a) return
     const k = a.blackout || 0, red = a.gLoad < -2.5 ? smooth(2.5, 4, -a.gLoad) : 0
     if (k > .02) {
-      const gr = g.createRadialGradient(W / 2, H / 2, min(W, H) * (.65 - k * .6), W / 2, H / 2, max(W, H) * .75)
-      gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, `rgba(0,0,0,${min(1, k * 1.4)})`)
+      const gr = g.createRadialGradient(W / 2, H / 2, min(W, H) * (.72 - k * .42), W / 2, H / 2, max(W, H) * .8)
+      gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, `rgba(0,0,0,${min(.92, k * 1.05)})`)
       g.fillStyle = gr; g.fillRect(0, 0, W, H)
-      if (k > .9) { g.fillStyle = `rgba(0,0,0,${(k - .9) * 8})`; g.fillRect(0, 0, W, H) }
+      if (k > .96) { g.fillStyle = `rgba(0,0,0,${(k - .96) * 20})`; g.fillRect(0, 0, W, H) }
     }
-    if (red > 0) { g.fillStyle = `rgba(140,0,0,${red * .5})`; g.fillRect(0, 0, W, H) }
-    if (a.hitFlash > 0) { g.fillStyle = `rgba(255,60,30,${a.hitFlash * .3})`; g.fillRect(0, 0, W, H); a.hitFlash = max(0, a.hitFlash - .05) }
+    if (red > 0) { g.fillStyle = `rgba(140,0,0,${red * .3})`; g.fillRect(0, 0, W, H) }
+    if (a.hitFlash > 0) { g.fillStyle = `rgba(255,60,30,${a.hitFlash * .18})`; g.fillRect(0, 0, W, H); a.hitFlash = max(0, a.hitFlash - .05) }
   }
 
   function draw(dt, s) {

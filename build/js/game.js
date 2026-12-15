@@ -49,11 +49,20 @@ const Game = (() => {
   halo.rotation.x = -PI / 2; halo.position.y = .01; menuScene.add(halo)
   const spot = new T.SpotLight('#ffffff', 60, 0, .5, .6, 1.2); spot.position.set(0, 26, 6); spot.target.position.set(0, 0, 0); menuScene.add(spot, spot.target)
 
-  function showPreview(id) {
-    if (preview) { turntable.remove(preview); disposeTree(preview) }
+  // Only finished models are ever shown: while a jet's model streams in, the previous one stays
+  // on the turntable with a loading note, then the new one swaps in. Neighbours preload.
+  function showPreview(id, fallback) {
     const spec = AIRCRAFT_BY_ID[id]
     previewId = id
-    if (!Models.ready(id)) Models.ensure(id).then(ok => { if (ok && previewId === id) showPreview(id) })
+    const note = $('#stage .hint')
+    if (!Models.ready(id) && !fallback && Models.hasModel(id)) {
+      if (note) note.textContent = 'Loading ' + spec.name + '…'
+      Models.ensure(id).then(ok => { if (previewId === id) showPreview(id, !ok) })
+      return
+    }
+    if (note) note.textContent = 'Drag to rotate'
+    if (preview) { turntable.remove(preview); disposeTree(preview) }
+    const i = AIRCRAFT.indexOf(spec); for (const d of [1, -1, 2]) Models.ensure(AIRCRAFT[(i + d + AIRCRAFT.length) % AIRCRAFT.length].id)
     preview = Models.build(spec, { number: '01' })
     Models.animate(preview, { pitch: 0, roll: 0, gear: 1 })
     const R = spec.length * .6 + 1.6
@@ -114,6 +123,7 @@ const Game = (() => {
     const elev = opts.map === 2 ? 4 : 0
     Base.build(scene, opts.time === 3, elev)
     Effects.init(scene, quality); Weapons.init(scene)
+    Effects.onBlast = (p, k) => { if (S) { const d = p.distanceTo(camera.position); S.cam.shake = max(S.cam.shake, clamp(k * 1.2 * (1 - d / (900 * k)), 0, 1.2)) } }
     renderer.shadowMap.enabled = quality >= 2
     renderer.toneMappingExposure = opts.time === 3 ? .85 : 1
     camera.clearViewOffset()
@@ -301,13 +311,13 @@ const Game = (() => {
       camera.up.set(0, 1, 0); camera.lookAt(a.pos)
     } else if (S.view === 'flyby') {
       // Spectator spot well ahead of the jet: hear it approach, pass close by, and roar away.
-      if (!c.flyby || c.flyby.distanceTo(a.pos) > 3000 || _v1.copy(a.pos).sub(c.flyby).dot(a.vel) > 0 && c.flyby.distanceTo(a.pos) > 1200) {
-        const right = a.axis(RIGHT, new V3()), ahead = clamp(1700 / max(a.vel.length(), 60), 3, 9)
-        c.flyby = a.pos.clone().addScaledVector(a.vel, ahead).addScaledVector(right, (30 + a.spec.semi) * (Math.random() < .5 ? -1 : 1)).add(new V3(0, 6 + Math.random() * 12, 0))
+      if (!c.flyby || c.flyby.distanceTo(a.pos) > 1600 || _v1.copy(a.pos).sub(c.flyby).dot(a.vel) > 0 && c.flyby.distanceTo(a.pos) > 450) {
+        const right = a.axis(RIGHT, new V3()), ahead = clamp(520 / max(a.vel.length(), 60), 1.6, 4.5)
+        c.flyby = a.pos.clone().addScaledVector(a.vel, ahead).addScaledVector(right, (18 + a.spec.semi) * (Math.random() < .5 ? -1 : 1)).add(new V3(0, 3 + Math.random() * 8, 0))
         c.flyby.y = max(c.flyby.y, a.groundHeight(c.flyby.x, c.flyby.z) + 3)
       }
       camera.position.copy(c.flyby); camera.up.set(0, 1, 0); camera.lookAt(a.pos)
-      fov = clamp(30 * 400 / (c.flyby.distanceTo(a.pos) + 100), 12, 55)
+      fov = clamp(30 * 260 / (c.flyby.distanceTo(a.pos) + 80), 18, 60)
     }
     // Shake from buffet, runway roll and the gun.
     // Smoothed (band-limited) shake: runway rumble grows with speed, buffet, gun, impacts.
@@ -332,9 +342,9 @@ const Game = (() => {
     const q = a.quat, sp = a.spec
     const tip = sp.wing.sec.at(-1), tipZ = tip[1] + tip[2] * .5 - sp.cgS
     if (a.pos.y > 8200 && Math.random() < .9) for (const n of model.userData.parts.nozzles) Effects.puff(_v1.set(n.x, n.y, n.z + 4).applyQuaternion(q).add(a.pos), _v2.set(0, 0, 0), 'contrail', 1)
-    if (!a.onGround && a.ias > 70 && (a.gLoad > 4.5 || abs(a.alpha) > 14 * DEG))
+    if (!a.onGround && a.ias > 70 && (a.gLoad > 5.5 || abs(a.alpha) > 14 * DEG))
       for (const s of [-1, 1]) Effects.puff(_v1.set(s * (sp.semi - .1), tip[3] || 0, tipZ).applyQuaternion(q).add(a.pos), _v2.copy(a.vel).multiplyScalar(.97), 'vortex', 1)
-    if (!a.onGround && a.pos.y < 5000 && (a.gLoad > 6.5 || (a.mach > .96 && a.mach < 1.04)) && Math.random() < .7)
+    if (!a.onGround && a.pos.y < 5000 && (a.gLoad > 7.5 || (a.mach > .96 && a.mach < 1.04)) && Math.random() < .35)
       Effects.puff(_v1.set(rand(-sp.semi * .5, sp.semi * .5), .6, rand(-2, 3)).applyQuaternion(q).add(a.pos), _v2.copy(a.vel).multiplyScalar(.9), 'vapor', 1.4)
     if (a.smoke > 0 && Math.random() < a.smoke * 1.5) Effects.puff(_v1.set(0, 0, sp.length * .35).applyQuaternion(q).add(a.pos), _v2.copy(a.vel).multiplyScalar(.2), 'damage', 1)
     if (a.fire > 0) { Effects.puff(_v1.set(0, 0, sp.length * .3).applyQuaternion(q).add(a.pos), _v2.copy(a.vel).multiplyScalar(.6), 'fire', 1.3) }
@@ -532,7 +542,18 @@ const Game = (() => {
     if (state !== 'paused') return
     state = 'flying'; Sound.resume(); Portal.gameplay(true); Input.enabled = true; Input.clearPressed(); last = performance.now()
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
+  // Switching tabs: freeze silently while hidden and carry on when the player returns.
+  let autoPaused = false
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (state === 'flying') { state = 'paused'; autoPaused = true; Sound.suspend(); Portal.gameplay(false); Input.enabled = false }
+      else Sound.suspend()
+    } else {
+      last = performance.now()
+      if (autoPaused && state === 'paused') { autoPaused = false; resume(); UI.toast('Resumed', 1200) }
+      else if (state !== 'paused') Sound.resume()
+    }
+  })
 
   function toMenu() {
     clearSession(); state = 'menu'; Input.enabled = false
@@ -544,6 +565,10 @@ const Game = (() => {
 
   // ---- Frame loop ----
   function frame(now) {
+    requestAnimationFrame(frame)          // schedule first: one bad frame must never stop the loop
+    try { frameBody(now) } catch (e) { console.error(e) }
+  }
+  function frameBody(now) {
     const dt = clamp((now - last) / 1000, 0, .05); last = now
     fpsAcc[0] += dt; fpsAcc[1]++; if (fpsAcc[0] > .5) { fps = fpsAcc[1] / fpsAcc[0]; fpsAcc[0] = fpsAcc[1] = 0 }
     if (state === 'menu') renderMenu(dt)
@@ -561,7 +586,6 @@ const Game = (() => {
         if (Input.touch) { const t = min(1.15, Input.state.throttle) / 1.15; $('#thrFill').style.height = t * 100 + '%'; $('#thrKnob').style.bottom = `calc(${t * 100}% - 3px)` }
       }
     }
-    requestAnimationFrame(frame)
   }
   function hudState() {
     const a = S.player, w = S.weapon

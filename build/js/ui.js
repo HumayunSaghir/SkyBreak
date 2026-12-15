@@ -274,6 +274,10 @@ const UI = (() => {
     if (!save.tutorialDone) sel.mode = 'school'
     showAircraft(); mission(); refreshRank()
     if (DEV) $('#rank').insertAdjacentHTML('beforeend', '<small style="color:var(--amber)">Dev build · all aircraft unlocked</small>')
+    // Have the selected aircraft's real model ready before the hangar appears.
+    bar.style.width = '75%'; txt.textContent = 'Loading aircraft…'
+    await Promise.race([Models.ensure(save.aircraft), new Promise(r => setTimeout(r, 15000))])
+    Game.showPreview(save.aircraft)
     bar.style.width = '100%'
     await new Promise(r => setTimeout(r, 200))
     $('#loading').hidden = true; $('#menu').hidden = false

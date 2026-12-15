@@ -245,7 +245,7 @@ const Cockpit = (() => {
     cam.quaternion.setFromEuler(eul.set(-look.y * .8 + pitchOffset, -look.x, 0, 'YXZ'))
     // Head sinks under G; buffet adds a small shake.
     const b = a.buffet * .004
-    cam.position.set((Math.random() - .5) * b, -clamp(a.gLoad - 1, -2, 8) * .004 + (Math.random() - .5) * b, 0)
+    cam.position.set((Math.random() - .5) * b, -clamp(a.gLoad - 1, -2, 8) * .0018 + (Math.random() - .5) * b, 0)
     const sd = World.state.sunDir.clone().applyQuaternion(_q1.copy(a.quat).invert())
     sun.position.copy(sd).multiplyScalar(5); sun.intensity = World.state.tod.night ? .3 : 2.4
     if (SIDESTICK.includes(a.spec.id)) stick.rotation.set(-a.input.pitch * .06, 0, -a.input.roll * .06)   // force-sensing stick barely moves
