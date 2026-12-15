@@ -6,7 +6,9 @@ const UI = (() => {
   const JET = '<svg viewBox="0 0 40 40"><path d="M20 2l2.4 9 .6 7 13 7v3l-13-3-.6 7 4.6 4v2l-7-2-7 2v-2l4.6-4-.6-7-13 3v-3l13-7 .6-7z"/></svg>'
   let rewardFlight = null
 
-  const isUnlocked = id => save.xp >= UNLOCK_XP[id] || save.unlocked.includes(id) || rewardFlight === id
+  // Development builds (opened from disk, or any URL with ?dev) have every aircraft unlocked for testing.
+  const DEV = location.protocol === 'file:' || /[?&]dev\b/.test(location.search)
+  const isUnlocked = id => DEV || save.xp >= UNLOCK_XP[id] || save.unlocked.includes(id) || rewardFlight === id
   const rank = () => { let r = RANKS[0]; for (const x of RANKS) if (save.xp >= x[0]) r = x; return r }
 
   function toast(text, ms = 2600) { const t = $('#toast'); t.textContent = text; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), ms) }
@@ -271,6 +273,7 @@ const UI = (() => {
     if (!AIRCRAFT_BY_ID[save.aircraft]) save.aircraft = 'f16c'
     if (!save.tutorialDone) sel.mode = 'school'
     showAircraft(); mission(); refreshRank()
+    if (DEV) $('#rank').insertAdjacentHTML('beforeend', '<small style="color:var(--amber)">Dev build · all aircraft unlocked</small>')
     bar.style.width = '100%'
     await new Promise(r => setTimeout(r, 200))
     $('#loading').hidden = true; $('#menu').hidden = false
