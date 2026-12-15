@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Skybreak • Combat Flight Simulator</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="menu">
+<canvas id="view"></canvas>
+<canvas id="hudCanvas"></canvas>
+
+<div id="loading">
+  <div class="brand big"><svg class="mark" viewBox="0 0 24 24"><path d="M12 3 22 20l-10-4.6L2 20z"/></svg><span>SKYBREAK</span></div>
+  <div class="bar"><i id="loadBar"></i></div>
+  <small id="loadText">Loading</small>
+</div>
+
+<main id="menu" hidden>
+  <header class="top">
+    <div class="brand"><svg class="mark" viewBox="0 0 24 24"><path d="M12 3 22 20l-10-4.6L2 20z"/></svg><span>SKYBREAK</span></div>
+    <div id="rank"><small>Rank</small><b id="rankName">Cadet</b><span class="xp"><i id="xpBar"></i></span><small id="xpText"></small></div>
+    <nav><button data-open="controls">Controls</button><button data-open="settings">Settings</button><button data-open="credits">Credits</button></nav>
+  </header>
+
+  <section id="info">
+    <div class="eyebrow" id="acCountry"></div>
+    <h1 id="acName"></h1>
+    <p id="acRole"></p>
+    <div id="acStats"></div>
+    <dl id="acSpecs"></dl>
+  </section>
+
+  <div id="stage"><span class="hint">Drag to rotate</span></div>
+
+  <section id="mission">
+    <div class="scroll">
+      <h3><span>01</span>Mode</h3>
+      <div class="list" id="modeSeg"></div>
+      <p id="modeDesc"></p>
+      <h3><span>02</span>Theatre</h3>
+      <div class="maps" id="mapSeg"></div>
+      <h3><span>03</span>Conditions</h3>
+      <div class="field"><label>Time</label><div class="seg" id="timeSeg"></div></div>
+      <div class="field"><label>Weather</label><div class="seg" id="wxSeg"></div></div>
+      <h3><span>04</span>Handling</h3>
+      <div class="field"><label>Flight model</label><div class="seg" id="fmSeg"></div></div>
+      <div class="field" id="diffBox"><label>Enemy skill</label><div class="seg" id="diffSeg"></div></div>
+    </div>
+    <button id="fly"></button>
+  </section>
+
+  <footer id="fleet">
+    <button id="prevAc" class="arrow" aria-label="Previous aircraft"><svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></svg></button>
+    <div id="fleetList"></div>
+    <button id="nextAc" class="arrow" aria-label="Next aircraft"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+  </footer>
+</main>
+
+<div id="flight" hidden>
+  <div id="topRight"><button id="camBtn" aria-label="Change camera"><svg viewBox="0 0 24 24"><path d="M4 7h3l2-2h6l2 2h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><button id="pauseBtn" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button></div>
+  <div id="tutorial" hidden></div>
+  <div id="touchUI">
+    <div id="stick"><div id="knob"></div></div>
+    <div id="thrTrack"><div id="thrFill"></div><div id="thrKnob"></div><small>THR</small></div>
+    <div id="tbtns">
+      <button data-act="fire" class="big">FIRE</button>
+      <button data-act="weapon">WPN</button><button data-act="lock">LOCK</button><button data-act="flare">FLR</button>
+      <button data-act="gear">GEAR</button><button data-act="brake">BRK</button><button data-act="yawL">◁R</button><button data-act="yawR">R▷</button>
+    </div>
+  </div>
+</div>
+
+<dialog id="dlg"></dialog>
+<div id="toast"></div>
+
+<script src="three.min.js"></script>
+<script src="js/util.js"></script>
+<script src="js/aircraft.js"></script>
+<script src="js/gltf.js"></script>
+<script src="models/manifest.js"></script>
+<script src="js/models.js"></script>
+<script src="js/world.js"></script>
+<script src="js/base.js"></script>
+<script src="js/flight.js"></script>
+<script src="js/input.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/effects.js"></script>
+<script src="js/weapons.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/hud.js"></script>
+<script src="js/cockpit.js"></script>
+<script src="js/portal.js"></script>
+<script src="js/game.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>

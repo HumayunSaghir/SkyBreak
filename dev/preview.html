@@ -1,0 +1,30 @@
+<!doctype html><meta charset=utf-8><body style="margin:0;background:#132238">
+<canvas id=view width=300 height=300></canvas>
+<script src="../build/three.min.js"></script>
+<script src="../build/js/util.js"></script>
+<script src="../build/js/aircraft.js"></script>
+<script src="../build/js/models.js"></script>
+<script>
+const renderer=new T.WebGLRenderer({canvas:view,antialias:true,preserveDrawingBuffer:true});renderer.setSize(300,300,false)
+renderer.toneMapping=T.ACESFilmicToneMapping
+const scene=new T.Scene();scene.background=new T.Color('#1b2c44')
+scene.add(new T.HemisphereLight('#dfeaff','#556070',1.6));const sun=new T.DirectionalLight('#fff3e0',2.6);sun.position.set(4,8,-5);scene.add(sun)
+function sheet(kind,ids){
+ const out=document.createElement('canvas'),cols=5,rows=Math.ceil(ids.length/cols);out.width=cols*300;out.height=rows*320
+ const g=out.getContext('2d');g.fillStyle='#132238';g.fillRect(0,0,out.width,out.height)
+ ids.forEach((id,i)=>{
+  const spec=AIRCRAFT_BY_ID[id],m=Models.build(spec);scene.add(m)
+  if(kind==='iso'||kind==='near'){Models.animate(m,{pitch:0,roll:0,gear:1})}else Models.animate(m,{pitch:0,roll:0,gear:kind==='side'?1:0})
+  const R=12,cam=new T.OrthographicCamera(-R,R,R,-R,.1,200)
+  if(kind==='top'){cam.position.set(0,60,0);cam.up.set(0,0,-1)}
+  if(kind==='side'){cam.position.set(60,0,0)}
+  if(kind==='front'){cam.position.set(0,0,-60);const r=9;cam.left=-r;cam.right=r;cam.top=r;cam.bottom=-r;cam.updateProjectionMatrix()}
+  if(kind==='iso'||kind==='near'){const p=new T.PerspectiveCamera(30,1,.1,500);if(kind==='near')p.position.set(-15,7,-17);else p.position.set(-26,14,-30);p.lookAt(0,-1,0);renderer.render(scene,p)}
+  else{cam.lookAt(0,0,0);renderer.render(scene,cam)}
+  g.drawImage(view,(i%cols)*300,Math.floor(i/cols)*320)
+  g.fillStyle='#fff';g.font='bold 16px Arial';g.textAlign='center';g.fillText(spec.name,(i%cols)*300+150,Math.floor(i/cols)*320+314)
+  scene.remove(m);disposeTree(m)
+ })
+ return out.toDataURL('image/jpeg',.9)
+}
+</script>

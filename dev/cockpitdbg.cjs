@@ -1,0 +1,12 @@
+const { chromium } = require('playwright'), path = require('path'), { pathToFileURL } = require('url')
+;(async () => {
+  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] })
+  const p = await b.newPage({ viewport: { width: 1280, height: 720 } }); const errs = []; p.on('pageerror', e => errs.push(e.message))
+  await p.addInitScript(() => localStorage.setItem('skybreak2', JSON.stringify({ quality: 2, tutorialDone: true })))
+  await p.goto(pathToFileURL(path.join(__dirname, '..', 'build', 'index.html')).href); await p.waitForTimeout(1500)
+  await p.evaluate(ac => { Game.start({ aircraft: ac, mode: 'landing', map: 0, time: 1, weather: 0, assisted: true, difficulty: 0 }); Game.session.view = 'cockpit' }, process.argv[2] || 'f16c')
+  for (let i = 0; i < 30; i++) await p.evaluate(() => Game._step(1 / 60))
+  await p.waitForTimeout(800); await p.screenshot({ path: path.join(__dirname, 'ck-1.jpg'), quality: 80 })
+  await p.evaluate(() => { Input.state.look.x = 1.2 }); await p.waitForTimeout(600); await p.screenshot({ path: path.join(__dirname, 'ck-2.jpg'), quality: 80 })
+  console.log(errs.join('\n') || 'ok'); await b.close()
+})()

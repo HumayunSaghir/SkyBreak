@@ -1,0 +1,16 @@
+// Converts three's ES-module GLTFLoader into a classic script (build/js/gltf.js) for file:// play.
+const fs = require('fs'), path = require('path')
+const src = fs.readFileSync(path.join(__dirname, '../node_modules/three/examples/jsm/loaders/GLTFLoader.js'), 'utf8')
+const utils = fs.readFileSync(path.join(__dirname, '../node_modules/three/examples/jsm/utils/BufferGeometryUtils.js'), 'utf8')
+const imp = src.match(/^import \{([\s\S]*?)\} from 'three';/m)
+const names = imp[1].split(',').map(s => s.trim()).filter(Boolean)
+const fnStart = utils.indexOf('function toTrianglesDrawMode')
+let depth = 0, i = utils.indexOf('{', fnStart)
+for (; i < utils.length; i++) { if (utils[i] === '{') depth++; else if (utils[i] === '}' && --depth === 0) break }
+const fn = utils.slice(fnStart, i + 1)
+const extra = ['TrianglesDrawMode', 'TriangleFanDrawMode', 'TriangleStripDrawMode'].filter(n => !names.includes(n))
+let body = src.replace(imp[0], `const { ${[...names, ...extra].join(', ')} } = THREE;`)
+  .replace(/^import \{ toTrianglesDrawMode \} from '\.\.\/utils\/BufferGeometryUtils\.js';/m, fn)
+  .replace(/^export \{ GLTFLoader \};/m, 'window.GLTFLoader = GLTFLoader;')
+fs.writeFileSync(path.join(__dirname, '../build/js/gltf.js'), '// three r160 GLTFLoader, converted to a classic script by dev/vendor-gltf.cjs (MIT licence, three.js authors).\n;(() => {\n' + body + '\n})()\n')
+console.log('ok', (body.length / 1024).toFixed(0) + ' KB')

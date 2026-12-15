@@ -1,0 +1,510 @@
+// Terrain, sky, clouds, water, lighting, time of day and weather.
+'use strict'
+const MAPS = [
+  { name: 'Alpine', desc: 'Valley airbase ringed by 2,500 m peaks', sky: '#8fb8de', ground: '#4d6b3f' },
+  { name: 'Canyon', desc: 'Desert mesas and deep canyons', sky: '#c9d6e6', ground: '#b5764a' },
+  { name: 'Islands', desc: 'Tropical island chain over open ocean', sky: '#86c3ea', ground: '#3f7d43' },
+  { name: 'Arctic', desc: 'Snowfields, frozen ridges and low sun', sky: '#bcd2ea', ground: '#e8eef2' }
+]
+const TIMES = [
+  { name: 'Dawn', sunEl: 7, sunAz: 80, light: '#ffc79a', intensity: 1.6, amb: .55, sky: ['#f4b38d', '#3d5d8c'], fog: '#e7bfa2', night: 0 },
+  { name: 'Day', sunEl: 52, sunAz: 150, light: '#fff4e2', intensity: 3.0, amb: 1.0, sky: ['#cfe3f2', '#2e63a3'], fog: '#c6d9e8', night: 0 },
+  { name: 'Sunset', sunEl: 4, sunAz: 250, light: '#ff9a52', intensity: 1.5, amb: .5, sky: ['#ffab6a', '#3c4c86'], fog: '#e9a77d', night: 0 },
+  { name: 'Night', sunEl: 35, sunAz: 200, light: '#8fa5d6', intensity: .35, amb: .18, sky: ['#141d33', '#03060f'], fog: '#0e1424', night: 1 }
+]
+const WEATHER = [
+  { name: 'Clear', clouds: .25, fog: 1, wind: 3, gust: .3 },
+  { name: 'Scattered', clouds: .55, fog: 1.25, wind: 7, gust: 1.2 },
+  { name: 'Overcast', clouds: .9, fog: 2.0, wind: 11, gust: 2.5 }
+]
+
+const World = (() => {
+  const R = 45000
+  // Height function, mirrored exactly in GLSL below.
+  const OCT = 6
+  function noise(x, z) {
+    let h = 0, a = 1, f = 1 / 5200, px = x, pz = z, ridge = 0
+    for (let i = 0; i < OCT; i++) {
+      const v = sin(px * f + 1.7 * i) * sin(pz * f * 1.13 + 2.3 * i)
+      h += a * v; ridge += a * (1 - abs(v))
+      const nx = px * .8 - pz * .6, nz = px * .6 + pz * .8
+      px = nx + 913; pz = nz - 471; f *= 2.07; a *= .47
+    }
+    return [h, ridge]
+  }
+  let mapIndex = 0
+  function baseMask(x, z) {
+    // 0 at the airbase, 1 in the open terrain.
+    const dx = max(0, abs(x + 120) - 420), dz = max(0, abs(z) - 2400)
+    return smooth(700, 3800, hypot(dx, dz))
+  }
+  function corridor(x, z) {
+    // Approach valleys along the runway axis: 0 inside, 1 outside.
+    const az = abs(z), w = 600 + az * .06
+    return max(smooth(w, w + 1800, abs(x + 60)), smooth(16000, 22000, az))
+  }
+  function heightAt(x, z) {
+    const [n, r] = noise(x, z), m = baseMask(x, z)
+    let h
+    switch (mapIndex) {
+      case 0: h = 260 + max(0, r - .95) * 1550 + n * 180; break
+      case 1: { const raw = 140 + n * 330 + max(0, r - 1.2) * 300; const step = floor(raw / 110) * 110; h = step + smooth(.72, 1, (raw - step) / 110) * 110; break }
+      case 2: h = n * 330 - 120 + max(0, r - 1.25) * 380; break
+      default: h = 120 + n * 230 + max(0, r - 1.05) * 700
+    }
+    const cap = max(0, (abs(z) - 1500) * .022)
+    h = lerp(min(h, cap), h, corridor(x, z))
+    return lerp(mapIndex === 2 ? 4 : 0, h, m)
+  }
+  const glslHeight = `
+    uniform float mapIndex;
+    vec2 tnoise(vec2 p){
+      float h=0.,a=1.,f=1./5200.,ridge=0.;
+      for(int i=0;i<${OCT};i++){
+        float fi=float(i);
+        float v=sin(p.x*f+1.7*fi)*sin(p.y*f*1.13+2.3*fi);
+        h+=a*v; ridge+=a*(1.-abs(v));
+        p=vec2(p.x*.8-p.y*.6+913.,p.x*.6+p.y*.8-471.);
+        f*=2.07; a*=.47;
+      }
+      return vec2(h,ridge);
+    }
+    float smoothRange(float a,float b,float x){float t=clamp((x-a)/(b-a),0.,1.);return t*t*(3.-2.*t);}
+    float baseMask(vec2 p){float dx=max(0.,abs(p.x+120.)-420.),dz=max(0.,abs(p.y)-2400.);return smoothRange(700.,3800.,length(vec2(dx,dz)));}
+    float corridor(vec2 p){float az=abs(p.y),w=600.+az*.06;return max(smoothRange(w,w+1800.,abs(p.x+60.)),smoothRange(16000.,22000.,az));}
+    float terrainHeight(vec2 p){
+      vec2 nr=tnoise(p); float n=nr.x,r=nr.y,h;
+      if(mapIndex<.5) h=260.+max(0.,r-.95)*1550.+n*180.;
+      else if(mapIndex<1.5){float raw=140.+n*330.+max(0.,r-1.2)*300.;float st=floor(raw/110.)*110.;h=st+smoothRange(.72,1.,(raw-st)/110.)*110.;}
+      else if(mapIndex<2.5) h=n*330.-120.+max(0.,r-1.25)*380.;
+      else h=120.+n*230.+max(0.,r-1.05)*700.;
+      float cap=max(0.,(abs(p.y)-1500.)*.022);
+      h=mix(min(h,cap),h,corridor(p));
+      return mix(mapIndex>1.5&&mapIndex<2.5?4.:0.,h,baseMask(p));
+    }`
+
+  let scene, sun, hemi, terrain, water, sky, clouds, trees, stars, detailTex, cloudTex, noiseData, state = {}
+  const uniforms = { mapIndex: { value: 0 }, detail: { value: null }, snowLine: { value: 1e5 }, palette: { value: [] }, time: { value: 0 }, wet: { value: 0 }, fields: { value: 0 }, forestAmt: { value: 0 }, hazeBase: { value: 0 } }
+
+  // Tileable value-noise fBm, 4 independent channels:
+  // R fine fBm, G medium fBm, B large blotches, A ridged (rock streaks).
+  const NS = 256
+  function genNoise() {
+    const chans = [[8, 5, false], [4, 5, false], [3, 4, false], [6, 5, true]]
+    seed = 4242
+    return chans.map(([base, oct, ridged]) => {
+      const f = new Float32Array(NS * NS)
+      let amp = 1
+      for (let o = 0; o < oct; o++) {
+        const c = base << o, lat = new Float32Array(c * c)
+        for (let i = 0; i < c * c; i++) lat[i] = rng()
+        for (let y = 0; y < NS; y++) {
+          const v = y / NS * c, j0 = floor(v), fv = v - j0, sv = fv * fv * (3 - 2 * fv), j1 = (j0 + 1) % c
+          for (let x = 0; x < NS; x++) {
+            const u = x / NS * c, i0 = floor(u), fu = u - i0, su = fu * fu * (3 - 2 * fu), i1 = (i0 + 1) % c
+            const a = lat[j0 * c + i0], b = lat[j0 * c + i1], cc = lat[j1 * c + i0], d = lat[j1 * c + i1]
+            let val = a + (b - a) * su + (cc - a + (a - b - cc + d) * su) * sv
+            if (ridged) val = 1 - abs(2 * val - 1)
+            f[y * NS + x] += val * amp
+          }
+        }
+        amp *= ridged ? .55 : .5
+      }
+      let lo = 1e9, hi = -1e9
+      for (const v of f) { lo = min(lo, v); hi = max(hi, v) }
+      for (let i = 0; i < f.length; i++) f[i] = (f[i] - lo) / (hi - lo)
+      return f
+    })
+  }
+  // Bilinear sample matching the GPU's repeat-wrapped texture lookups (uv = xz / scale).
+  function sampleN(ch, x, z, scale) {
+    const d = noiseData[ch], u = (x / scale) * NS - .5, v = (z / scale) * NS - .5
+    const i0 = floor(u), j0 = floor(v), fu = u - i0, fv = v - j0
+    const w = (i, j) => d[(((j % NS) + NS) % NS) * NS + (((i % NS) + NS) % NS)]
+    return lerp(lerp(w(i0, j0), w(i0 + 1, j0), fu), lerp(w(i0, j0 + 1), w(i0 + 1, j0 + 1), fu), fv)
+  }
+
+  function textures() {
+    if (detailTex) return
+    noiseData = genNoise()
+    const px = new Uint8Array(NS * NS * 4)
+    for (let i = 0; i < NS * NS; i++) for (let c = 0; c < 4; c++) px[i * 4 + c] = noiseData[c][i] * 255
+    detailTex = new T.DataTexture(px, NS, NS, T.RGBAFormat)
+    detailTex.wrapS = detailTex.wrapT = T.RepeatWrapping
+    detailTex.magFilter = T.LinearFilter; detailTex.minFilter = T.LinearMipmapLinearFilter
+    detailTex.generateMipmaps = true; detailTex.anisotropy = 8; detailTex.needsUpdate = true
+    detailTex.userData.shared = true
+    // Cloud puff: soft sphere eroded by noise, alpha only.
+    const CS = 128, cp = new Uint8Array(CS * CS * 4)
+    for (let y = 0; y < CS; y++) for (let x = 0; x < CS; x++) {
+      const dx = (x + .5) / CS * 2 - 1, dy = (y + .5) / CS * 2 - 1, r = hypot(dx, dy)
+      const n = sampleN(0, x * 2, y * 2, NS) * .6 + sampleN(1, x * 2, y * 2, NS) * .4
+      const a = clamp((1 - r) * 1.6 - (1 - n) * .9, 0, 1)
+      const i = (y * CS + x) * 4
+      cp[i] = cp[i + 1] = cp[i + 2] = 255; cp[i + 3] = a * a * (3 - 2 * a) * 255
+    }
+    cloudTex = new T.DataTexture(cp, CS, CS, T.RGBAFormat)
+    cloudTex.magFilter = T.LinearFilter; cloudTex.minFilter = T.LinearMipmapLinearFilter; cloudTex.generateMipmaps = true
+    cloudTex.wrapS = cloudTex.wrapT = T.RepeatWrapping; cloudTex.needsUpdate = true
+    cloudTex.userData.shared = true
+  }
+
+  function makeTerrain(quality) {
+    const N = [160, 224, 320, 448][quality], a = .12
+    const g = new T.PlaneGeometry(2, 2, N, N); g.rotateX(-PI / 2)
+    const p = g.attributes.position
+    for (let i = 0; i < p.count; i++) {
+      const u = p.getX(i), v = p.getZ(i)
+      p.setXYZ(i, R * (a * u + (1 - a) * u * u * u), 0, R * (a * v + (1 - a) * v * v * v))
+    }
+    g.computeBoundingSphere(); g.boundingSphere.radius = R * 2
+    const spacing = R * a * 2 / N
+    const mat = new T.MeshLambertMaterial({ color: '#ffffff' })
+    const fragN = quality >= 2
+    mat.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, uniforms)
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\n' + glslHeight + '\nvarying vec3 vWorld; varying vec3 vNW;')
+        .replace('#include <beginnormal_vertex>', `
+          vec2 wp=(modelMatrix*vec4(position,1.)).xz;
+          // Normal step grows with distance (vertex spacing grows too) to avoid aliasing.
+          float e=max(6.,length(wp-cameraPosition.xz)*.012);
+          float h0=terrainHeight(wp),hx=terrainHeight(wp+vec2(e,0.)),hz=terrainHeight(wp+vec2(0.,e));
+          vec3 objectNormal=normalize(vec3(h0-hx,e,h0-hz)); vNW=objectNormal;`)
+        .replace('#include <begin_vertex>', 'vec3 transformed=vec3(position.x,h0,position.z); vWorld=vec3(wp.x,h0,wp.y);')
+      sh.fragmentShader = (fragN ? '#define FRAG_N\n' : '') + sh.fragmentShader
+        .replace('#include <common>', `#include <common>
+          ${glslHeight}
+          uniform sampler2D detail; uniform float snowLine,wet,fields,forestAmt,hazeBase; uniform vec3 palette[8];
+          varying vec3 vWorld; varying vec3 vNW;`)
+        .replace('#include <color_fragment>', `
+          vec3 P=vWorld; float h=P.y, dist=length(P-cameraPosition);
+          #ifdef FRAG_N
+            float ee=clamp(dist*.003,1.5,40.);
+            float g0=terrainHeight(P.xz),gx=terrainHeight(P.xz+vec2(ee,0.)),gz=terrainHeight(P.xz+vec2(0.,ee));
+            vec3 wN=normalize(vec3(g0-gx,ee,g0-gz));
+          #else
+            vec3 wN=normalize(vNW);
+          #endif
+          vec4 t1=texture2D(detail,P.xz/53.), t2=texture2D(detail,P.xz/611.), t3=texture2D(detail,P.xz/4700.), t4=texture2D(detail,P.xz/13.);
+          float nearK=1.-smoothstep(250.,1400.,dist);
+          float bx=texture2D(detail,(P.xz+vec2(2.,0.))/53.).r, bz=texture2D(detail,(P.xz+vec2(0.,2.))/53.).r;
+          wN=normalize(wN+vec3(t1.r-bx,0.,t1.r-bz)*3.*nearK);
+          float slope=1.-wN.y;
+          bool islands=mapIndex>1.5&&mapIndex<2.5;
+          // Ground cover: meadow with dry patches.
+          vec3 col=mix(palette[0],palette[7],smoothstep(.45,.75,t2.b*.6+t1.g*.4)*.7);
+          col*=.9+.2*t3.r;
+          // Forest stands.
+          float forest=forestAmt*smoothstep(.5,.58,t3.g*.65+t2.b*.35+slope*.25)*(1.-smoothstep(snowLine-500.,snowLine-150.,h))*(1.-smoothstep(.45,.6,slope));
+          if(islands) forest*=smoothstep(8.,25.,h);
+          col=mix(col,palette[1]*(.7+.6*t4.r*t1.g),forest);
+          // Farmland patchwork on flat lowland.
+          float flatm=1.-smoothstep(.03,.09,slope);
+          vec2 fp=mat2(.94,-.34,.34,.94)*P.xz; vec2 fsz=vec2(240.,170.); vec2 cell=floor(fp/fsz), fr=fract(fp/fsz);
+          float hs=fract(sin(dot(cell,vec2(12.9898,78.233)))*43758.5453);
+          vec3 fc=hs<.3?palette[5]:hs<.6?palette[6]:hs<.85?mix(palette[0],palette[5],.5):palette[7];
+          fc*=.88+.24*fract(hs*13.7);
+          fc*=1.+.07*sin((hs>.5?fr.x*fsz.x:fr.y*fsz.y)*.9)*(1.-smoothstep(150.,700.,dist));
+          float edge=min(min(fr.x,1.-fr.x)*fsz.x,min(fr.y,1.-fr.y)*fsz.y);
+          float hedge=(1.-smoothstep(2.,6.,edge))*(1.-smoothstep(1200.,4000.,dist));
+          float fm=fields*flatm*(1.-forest)*smoothstep(.42,.55,t3.r)*(1.-smoothstep(hazeBase+250.,hazeBase+450.,h));
+          if(islands) fm*=smoothstep(10.,20.,h);
+          col=mix(col,mix(fc,palette[1]*.8,hedge),fm);
+          // Rock on steep ground, with strata.
+          float rock=smoothstep(.22,.42,slope+(t2.r-.5)*.25+(t1.a-.5)*.1);
+          vec3 rc=palette[2]*(.72+.5*t1.a*t2.g)*(.9+.14*sin(h*.11+t2.g*5.));
+          col=mix(col,rc,rock);
+          // Snow: ragged line, sheds from steep faces, thin in forests.
+          float sn=smoothstep(snowLine-70.,snowLine+70.,h+(t2.g-.5)*420.+(t1.r-.5)*50.-slope*380.)*(1.-smoothstep(.5,.72,slope))*(1.-forest*.85);
+          col=mix(col,palette[3]*(.93+.07*t1.r),sn);
+          if(islands){ float b=smoothstep(4.,14.,h+(t1.r-.5)*8.); col=mix(palette[4]*(.88+.2*t1.r)*(h<1.5?.78:1.),col,b); }
+          if(mapIndex>.5&&mapIndex<1.5) col*=.9+.16*sin(h*.085+t2.g*1.5)*smoothstep(.12,.3,slope);
+          col*=mix(1.,.86+.28*t4.r,nearK);
+          diffuseColor.rgb*=col;`)
+        .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal=normalize((viewMatrix*vec4(wN,0.)).xyz);')
+        .replace('#include <fog_fragment>', `
+          #ifdef USE_FOG
+            float fogF=1.-exp(-fogDensity*fogDensity*vFogDepth*vFogDepth);
+            // Valley haze: denser near the ground, gives depth to the landscape from altitude.
+            fogF=max(fogF,(1.-exp(-vFogDepth*.00009))*exp(-max(vWorld.y-hazeBase,0.)/380.)*.42);
+            gl_FragColor.rgb=mix(gl_FragColor.rgb,fogColor,fogF);
+          #endif`)
+    }
+    const m = new T.Mesh(g, mat)
+    m.frustumCulled = false; m.receiveShadow = true
+    m.userData.snap = spacing
+    return m
+  }
+
+  // meadow, forest, rock, snow, sand, fieldA, fieldB, dry
+  const PALETTES = [
+    ['#5b7a3c', '#2c4728', '#6e6a62', '#f4f7fa', '#cdbb8c', '#8a9a45', '#a8955a', '#7b7a48'],
+    ['#c08a56', '#a86c43', '#8e573a', '#efe6d8', '#d9bf8f', '#b98552', '#c99a63', '#9c6a44'],
+    ['#4f8a3f', '#2b5a2a', '#6c6a5e', '#ffffff', '#e6d6a3', '#7fa04a', '#a3ae58', '#6f8a45'],
+    ['#e4ebf1', '#2b3d33', '#6f7881', '#f7fafc', '#c9d2d8', '#d6e0e8', '#cfd9e2', '#b9c5cf']
+  ]
+  const MAPCFG = [
+    { fields: 1, forest: 1, haze: 200 }, { fields: 0, forest: 0, haze: 100 },
+    { fields: .6, forest: 1, haze: 0 }, { fields: 0, forest: .45, haze: 60 }
+  ]
+  // Same forest mask as the terrain shader (for tree placement).
+  function forestAt(x, z, slope) {
+    const h = heightAt(x, z), cfg = MAPCFG[mapIndex], sl = uniforms.snowLine.value
+    let f = cfg.forest * smooth(.5, .58, sampleN(1, x, z, 4700) * .65 + sampleN(2, x, z, 611) * .35 + slope * .25)
+    f *= (1 - smooth(sl - 500, sl - 150, h)) * (1 - smooth(.45, .6, slope))
+    if (mapIndex === 2) f *= smooth(8, 25, h)
+    return f
+  }
+
+  function makeSky() {
+    const mat = new T.ShaderMaterial({
+      side: T.BackSide, depthWrite: false, fog: false,
+      uniforms: { sunDir: { value: new V3() }, horizon: { value: new T.Color() }, zenith: { value: new T.Color() }, sunColor: { value: new T.Color() }, night: { value: 0 }, cover: { value: .3 }, cloudMap: { value: cloudTex }, time: { value: 0 } },
+      vertexShader: 'varying vec3 vDir;void main(){vDir=position;vec4 p=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_Position=p.xyww;}',
+      fragmentShader: `uniform vec3 sunDir,horizon,zenith,sunColor;uniform float night,cover,time;uniform sampler2D cloudMap;varying vec3 vDir;
+        float hash(vec3 p){return fract(sin(dot(p,vec3(12.9898,78.233,45.164)))*43758.5453);}
+        void main(){
+          vec3 d=normalize(vDir); float y=d.y;
+          vec3 col=mix(horizon,zenith,pow(clamp(y,0.,1.),.55));
+          col=mix(col,horizon*.55,smoothstep(0.,-.25,y));
+          float s=max(dot(d,sunDir),0.);
+          col+=sunColor*(pow(s,8.)*.25+pow(s,64.)*.5)*(1.-night*.8);
+          col+=sunColor*smoothstep(.9994,.9997,s)*(night>.5?1.2:6.);
+          // High cirrus layer.
+          vec2 uv=d.xz/(y+.12)*.35+vec2(time*.002,0.);
+          float c=texture2D(cloudMap,uv).a*texture2D(cloudMap,uv*2.3+.3).a*2.;
+          col=mix(col,mix(vec3(1.),sunColor,.25)*(1.-night*.85),clamp(c*cover,0.,.8)*smoothstep(0.,.15,y));
+          if(night>.5){ float st=step(.9985,hash(floor(d*600.)))*smoothstep(0.,.3,y); col+=vec3(st*.9); }
+          gl_FragColor=vec4(col,1.);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`
+    })
+    const m = new T.Mesh(new T.SphereGeometry(1000, 32, 16), mat)
+    m.frustumCulled = false; m.renderOrder = -10
+    return m
+  }
+
+  function makeWater() {
+    const mat = new T.ShaderMaterial({
+      fog: true, transparent: false,
+      uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { time: { value: 0 }, sunDir: { value: new V3() }, sunColor: { value: new T.Color() }, deep: { value: new T.Color('#0b4f6c') }, shallow: { value: new T.Color('#2aa7b5') }, skyCol: { value: new T.Color() }, detail: { value: detailTex }, night: { value: 0 } }]),
+      vertexShader: `varying vec3 vW;
+        #include <fog_pars_vertex>
+        void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vec4 mvPosition=viewMatrix*w;gl_Position=projectionMatrix*mvPosition;
+        #include <fog_vertex>
+        }`,
+      fragmentShader: `uniform float time,night;uniform vec3 sunDir,sunColor,deep,shallow,skyCol;uniform sampler2D detail;varying vec3 vW;
+        #include <fog_pars_fragment>
+        void main(){
+          vec2 p=vW.xz;
+          float w1=texture2D(detail,p/180.+vec2(time*.012,time*.007)).r, w2=texture2D(detail,p/61.-vec2(time*.02,-time*.011)).r;
+          vec3 n=normalize(vec3((w1-.5)*.5,1.,(w2-.5)*.5));
+          vec3 v=normalize(cameraPosition-vW);
+          float fres=pow(1.-max(dot(n,v),0.),4.);
+          vec3 col=mix(deep,shallow,.3+.3*w1);
+          col=mix(col,skyCol,fres*.75+.1);
+          vec3 r=reflect(-v,n);
+          col+=sunColor*pow(max(dot(r,sunDir),0.),220.)*2.5*(1.-night);
+          gl_FragColor=vec4(col,1.);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+          #include <fog_fragment>
+        }`
+    })
+    const m = new T.Mesh(new T.PlaneGeometry(2 * R, 2 * R, 1, 1).rotateX(-PI / 2), mat)
+    m.frustumCulled = false
+    return m
+  }
+
+  // Cumulus: each cloud is a cluster of lit billboard puffs with a flat base.
+  function makeClouds(cover, quality) {
+    const nClouds = floor([16, 28, 44, 64][quality] * (.35 + cover * 1.3))
+    const per = [7, 10, 13, 16][quality]
+    const geo = new T.PlaneGeometry(1, 1)
+    const mat = new T.ShaderMaterial({
+      transparent: true, depthWrite: false, fog: true,
+      uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { map: { value: cloudTex }, lit: { value: new T.Color() }, shade: { value: new T.Color() }, center: { value: new V3() }, sunDir: { value: new V3() } }]),
+      vertexShader: `attribute vec4 cloud; attribute vec4 info; uniform vec3 center,sunDir; varying vec2 vUv; varying float vShade, vFade, vSun;
+        #include <fog_pars_vertex>
+        void main(){
+          vec3 c=cloud.xyz;
+          vec2 base=info.zw;
+          vec2 wc=center.xz+mod(base-center.xz+30000.,60000.)-30000.;
+          c.xz+=wc-base;
+          vec4 mvPosition=viewMatrix*vec4(c,1.);
+          float s=cloud.w;
+          // Rotate the sprite a little per puff to break repetition.
+          float r=info.y*6.283; vec2 q=mat2(cos(r),-sin(r),sin(r),cos(r))*position.xy;
+          mvPosition.xy+=q*s;
+          vUv=uv; vUv=(mat2(cos(r),-sin(r),sin(r),cos(r))*(uv-.5))+.5;
+          float d=length(mvPosition.xyz);
+          vFade=smoothstep(s*.45,s*1.6,d);
+          vShade=clamp(info.x+position.y*.35,0.,1.);
+          vec3 vd=normalize(c-cameraPosition);
+          vSun=pow(max(dot(vd,sunDir),0.),6.);
+          gl_Position=projectionMatrix*mvPosition;
+          #include <fog_vertex>
+        }`,
+      fragmentShader: `uniform sampler2D map; uniform vec3 lit,shade; varying vec2 vUv; varying float vShade, vFade, vSun;
+        #include <fog_pars_fragment>
+        void main(){ float a=texture2D(map,vUv).a*vFade; if(a<.01)discard;
+          vec3 col=mix(shade,lit,vShade);
+          col+=lit*vSun*.35*(1.-a);                // silver lining when looking toward the sun
+          gl_FragColor=vec4(col,a*.92);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+          #include <fog_fragment>
+        }`
+    })
+    const inst = new T.InstancedBufferGeometry().copy(geo)
+    const count = nClouds * per
+    const data = new Float32Array(count * 4), info = new Float32Array(count * 4)
+    const sd = state.sunDir
+    seed = 1234
+    let k = 0
+    for (let i = 0; i < nClouds; i++) {
+      const cx = (rng() - .5) * 60000, cz = (rng() - .5) * 60000
+      const base = 1500 + rng() * 900 + cover * 300, w = 450 + rng() * 900, tall = 250 + rng() * 450 * (.5 + cover)
+      for (let j = 0; j < per; j++) {
+        const u = rng(), ang = rng() * TAU, rr = sqrt(rng()) * w
+        const ox = cos(ang) * rr, oz = sin(ang) * rr * .7
+        // Taller towers near the middle, flat base below.
+        const top = tall * (1 - rr / w * .7)
+        const y = base + rng() * top
+        const size = (200 + rng() * 260) * (1 - rr / w * .35) * (y - base < 80 ? 1.25 : 1)
+        data.set([cx + ox, max(y, base + size * .3), cz + oz, size], k * 4)
+        // info: vertical shade (0 base .. 1 top), rotation seed, cluster centre.
+        const vs = clamp((y - base) / max(1, top), 0, 1)
+        const sunSide = (ox * sd.x + oz * sd.z) / w * .25
+        info.set([clamp(.25 + vs * .65 + sunSide, 0, 1), u, cx, cz], k * 4); k++
+      }
+    }
+    inst.setAttribute('cloud', new T.InstancedBufferAttribute(data, 4))
+    inst.setAttribute('info', new T.InstancedBufferAttribute(info, 4))
+    inst.instanceCount = count
+    const m = new T.Mesh(inst, mat)
+    m.frustumCulled = false; m.renderOrder = 5
+    return m
+  }
+
+  // Forests: conifers and broadleaf trees placed by the same forest mask as the terrain shader.
+  function makeTrees(quality) {
+    if (mapIndex === 1) return null
+    const count = [900, 2400, 5000, 9000][quality], area = [14000, 18000, 22000, 26000][quality]
+    const conGeo = new T.ConeGeometry(.33, 1, 7).translate(0, .55, 0)
+    const broGeo = new T.IcosahedronGeometry(.5, 1).scale(1, .8, 1).translate(0, .62, 0)
+    const mk = geo => new T.InstancedMesh(geo, new T.MeshLambertMaterial({ color: '#ffffff' }), count)
+    const con = mk(conGeo), bro = mk(broGeo)
+    const tmp = new T.Object3D(), c = new T.Color()
+    seed = 77
+    let nc = 0, nb = 0
+    for (let i = 0; i < count * 8 && nc + nb < count; i++) {
+      const x = (rng() - .5) * area, z = (rng() - .5) * area
+      if (abs(x + 120) < 560 && abs(z) < 2700) continue
+      const h = heightAt(x, z)
+      if (mapIndex === 2 && h < 6) continue
+      const slope = 1 - 6 / hypot(heightAt(x + 6, z) - h, 6, heightAt(x, z + 6) - h)
+      const f = forestAt(x, z, slope)
+      // Dense in forests, sparse single trees elsewhere (none on the snowfields of the arctic).
+      if (rng() > f * .95 + (mapIndex === 3 ? 0 : .025)) continue
+      const conifer = mapIndex === 3 || (mapIndex === 0 && (h > 450 || rng() < .55))
+      const s = (conifer ? 8 : 7) + rng() * (conifer ? 14 : 9)
+      tmp.position.set(x, h - .8, z); tmp.rotation.y = rng() * TAU
+      if (conifer) tmp.scale.set(s * .85, s * 1.7, s * .85); else tmp.scale.set(s * 1.1, s * 1.05, s * 1.1)
+      tmp.updateMatrix()
+      if (conifer) { con.setMatrixAt(nc, tmp.matrix); con.setColorAt(nc, c.set(mapIndex === 3 ? '#24372c' : '#223a24').multiplyScalar(.7 + rng() * .5)); nc++ }
+      else { bro.setMatrixAt(nb, tmp.matrix); bro.setColorAt(nb, c.set(mapIndex === 2 ? '#3a6a2b' : '#3d5e2a').multiplyScalar(.7 + rng() * .5)); nb++ }
+    }
+    con.count = nc; bro.count = nb
+    const grp = new T.Group(); grp.add(con, bro)
+    return grp
+  }
+
+  function build(sc, map, time, weather, quality) {
+    scene = sc; mapIndex = map; textures()
+    const tod = TIMES[time], wx = WEATHER[weather]
+    state = { map, time, weather, tod, wx, wind: new V3(), gustT: 0, gust: new V3() }
+    uniforms.mapIndex.value = map; uniforms.detail.value = detailTex
+    uniforms.snowLine.value = [1150, 1e5, 1e5, -200][map]
+    uniforms.palette.value = PALETTES[map].map(c => new T.Color(c))
+    uniforms.fields.value = MAPCFG[map].fields; uniforms.forestAmt.value = MAPCFG[map].forest; uniforms.hazeBase.value = MAPCFG[map].haze
+
+    const sunDir = new V3().setFromSphericalCoords(1, PI / 2 - tod.sunEl * DEG, tod.sunAz * DEG)
+    state.sunDir = sunDir
+    sun = new T.DirectionalLight(tod.light, tod.intensity * (1 - wx.clouds * .35))
+    sun.castShadow = quality >= 2
+    if (sun.castShadow) {
+      const s = quality === 3 ? 4096 : 2048
+      sun.shadow.mapSize.set(s, s)
+      const cam = sun.shadow.camera; cam.left = cam.bottom = -45; cam.right = cam.top = 45; cam.near = 1; cam.far = 600
+      sun.shadow.bias = -.0004; sun.shadow.normalBias = .04
+    }
+    scene.add(sun, sun.target)
+    hemi = new T.HemisphereLight(new T.Color(tod.sky[0]).lerp(new T.Color('#ffffff'), .3), PALETTES[map][0], tod.amb * (1.1 + wx.clouds * .3))
+    scene.add(hemi)
+
+    const fogCol = new T.Color(tod.fog).lerp(new T.Color('#9aa3ab'), wx.clouds > .8 ? .4 : 0)
+    scene.fog = new T.FogExp2(fogCol, .000034 * wx.fog * (map === 3 ? 1.3 : 1))
+    scene.background = fogCol
+
+    terrain = makeTerrain(quality); scene.add(terrain)
+    sky = makeSky()
+    const su = sky.material.uniforms
+    su.sunDir.value.copy(sunDir); su.horizon.value.copy(fogCol); su.zenith.value.set(tod.sky[1]); su.sunColor.value.set(tod.light)
+    su.night.value = tod.night; su.cover.value = wx.clouds
+    if (wx.clouds > .8) { su.zenith.value.lerp(new T.Color('#7d8792'), .7) }
+    scene.add(sky)
+    water = null
+    if (map === 2) {
+      water = makeWater(); scene.add(water)
+      const wu = water.material.uniforms
+      wu.sunDir.value.copy(sunDir); wu.sunColor.value.set(tod.light); wu.skyCol.value.copy(fogCol); wu.night.value = tod.night
+      if (tod.night) { wu.deep.value.set('#02070d'); wu.shallow.value.set('#071820') }
+    }
+    clouds = makeClouds(wx.clouds, quality); scene.add(clouds)
+    const cu = clouds.material.uniforms
+    cu.lit.value.set(tod.night ? '#3a4255' : '#ffffff').lerp(new T.Color(tod.light), .3); cu.shade.value.set(tod.night ? '#151a26' : wx.clouds > .8 ? '#6f7782' : '#8f9cad').lerp(new T.Color(tod.fog), .25); cu.sunDir.value.copy(sunDir)
+    trees = makeTrees(quality); if (trees) scene.add(trees)
+
+    // Wind: constant direction with gusts (turbulence) scaled by weather.
+    const wdir = rand(0, TAU)
+    state.wind.set(sin(wdir), 0, cos(wdir)).multiplyScalar(wx.wind * rand(.6, 1))
+    return state
+  }
+
+  function update(dt, camPos, focus) {
+    if (!terrain) return
+    const s = terrain.userData.snap
+    terrain.position.set(round(camPos.x / s) * s, 0, round(camPos.z / s) * s)
+    sky.position.copy(camPos)
+    sky.material.uniforms.time.value += dt
+    if (water) { water.position.set(camPos.x, 0, camPos.z); water.material.uniforms.time.value += dt }
+    clouds.material.uniforms.center.value.copy(camPos)
+    if (sun.castShadow) {
+      sun.position.copy(focus).addScaledVector(state.sunDir, 300); sun.target.position.copy(focus)
+    } else { sun.position.copy(state.sunDir).multiplyScalar(1000); sun.target.position.set(0, 0, 0) }
+    // Gusts.
+    state.gustT -= dt
+    if (state.gustT <= 0) { state.gustT = rand(.4, 2); state.gustTarget = new V3(rand(-1, 1), rand(-.4, .4), rand(-1, 1)).multiplyScalar(state.wx.gust * 3) }
+    state.gust.lerp(state.gustTarget || state.gust, 1 - exp(-dt * 1.5))
+  }
+
+  function windAt(p, out) {
+    // Wind grows with altitude; turbulence near terrain.
+    const h = max(0, p.y)
+    out.copy(state.wind).multiplyScalar(.55 + min(1.6, h / 3000)).add(state.gust)
+    return out
+  }
+
+  function clear() {
+    for (const o of [terrain, sky, water, clouds, trees, sun, hemi]) if (o) { scene.remove(o); o.traverse(c => { if (c.isMesh) { c.geometry.dispose(); c.material.dispose() } }) }
+    if (sun) scene.remove(sun.target)
+    terrain = sky = water = clouds = trees = null
+  }
+
+  const surfaceAt = (x, z) => { const h = heightAt(x, z); return mapIndex === 2 ? max(h, 0) : h }
+  const isWater = (x, z) => mapIndex === 2 && heightAt(x, z) < 0
+  return { build, update, clear, heightAt, surfaceAt, isWater, windAt, get state() { return state }, get sun() { return sun }, get mapIndex() { return mapIndex } }
+})()

@@ -1,0 +1,9 @@
+node_modules/
+_backup/
+models-raw/
+release/
+*.zip
+*.jpg
+!build/**/*.jpg
+.claude/
+.env

@@ -1,0 +1,580 @@
+// Game session: modes, main loop, cameras, combat waves, scoring.
+'use strict'
+const MODES = [
+  { id: 'free', name: 'Free flight', desc: 'Take off from the base, fly anywhere and land back on the runway.' },
+  { id: 'combat', name: 'Combat', desc: 'Scramble from the runway. Waves of enemy fighters will try to shoot you down. Land to rearm.' },
+  { id: 'landing', name: 'Landing', desc: 'Start on a 10 km final approach. Follow the ILS and PAPI lights and touch down gently.' },
+  { id: 'school', name: 'Flight school', desc: 'Step-by-step lesson: take-off, climb, turn, afterburner, approach and landing.' }
+]
+const RANKS = [[0, 'Cadet'], [500, 'Lieutenant'], [1500, 'Captain'], [3000, 'Major'], [5000, 'Lt. Colonel'], [7500, 'Colonel'], [10000, 'Ace']]
+
+const Game = (() => {
+  const canvas = $('#view')
+  const renderer = new T.WebGLRenderer({ canvas, antialias: save.quality > 0, powerPreference: 'high-performance', alpha: true })
+  Models.setRenderer(renderer)
+  renderer.outputColorSpace = T.SRGBColorSpace
+  renderer.toneMapping = T.ACESFilmicToneMapping
+  renderer.shadowMap.type = T.PCFSoftShadowMap
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(62, 1, 1.5, 90000)
+  const menuScene = new T.Scene(), menuCam = new T.PerspectiveCamera(30, 1, .5, 600)
+  let previewId = null, state = 'menu', S = null, last = performance.now(), preview = null, orbit = { yaw: 2.3, pitch: .25, auto: true }, fpsAcc = [0, 0], fps = 60
+
+  // ---- Menu preview scene ----
+  menuScene.add(new T.HemisphereLight('#dbe8ff', '#4b4134', 1.1))
+  const key = new T.DirectionalLight('#ffd6a8', 3.2); key.position.set(-30, 25, -20); key.castShadow = true
+  key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 120 })
+  menuScene.add(key)
+  const rim = new T.DirectionalLight('#8fb7ff', 1.4); rim.position.set(25, 10, 30); menuScene.add(rim)
+  const catcher = new T.Mesh(new T.CircleGeometry(60, 64), new T.ShadowMaterial({ opacity: .35 })); catcher.rotation.x = -PI / 2; catcher.receiveShadow = true; menuScene.add(catcher)
+  // Display turntable: brushed-metal disc with engraved rings, glowing edge, slow rotation.
+  const turntable = new T.Group(); menuScene.add(turntable)
+  const DISC_H = .32
+  const discTop = canvasTexture(1024, 1024, (g, W) => {
+    const c = W / 2
+    const gr = g.createRadialGradient(c, c, 0, c, c, c); gr.addColorStop(0, '#3a4049'); gr.addColorStop(.85, '#2a2f36'); gr.addColorStop(1, '#1d2127')
+    g.fillStyle = gr; g.fillRect(0, 0, W, W)
+    for (let i = 0; i < 360; i++) { g.strokeStyle = 'rgba(255,255,255,' + (.015 + Math.random() * .02) + ')'; g.beginPath(); g.arc(c, c, 20 + i * 1.35, 0, TAU); g.stroke() }   // brushed
+    g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,.09)'
+    for (const rr of [.35, .7, .93]) { g.beginPath(); g.arc(c, c, rr * c, 0, TAU); g.stroke() }
+    g.strokeStyle = 'rgba(255,255,255,.08)'; g.lineWidth = 2
+    for (let k = 0; k < 24; k++) { const a = k / 24 * TAU; g.beginPath(); g.moveTo(c + cos(a) * c * .72, c + sin(a) * c * .72); g.lineTo(c + cos(a) * c * .92, c + sin(a) * c * .92); g.stroke() }
+    g.fillStyle = 'rgba(240,164,58,.55)'; for (let k = 0; k < 4; k++) { const a = k / 4 * TAU; g.fillRect(c + cos(a) * c * .81 - 6, c + sin(a) * c * .81 - 6, 12, 12) }
+  })
+  const discMat = [new T.MeshStandardMaterial({ color: '#2b3038', metalness: .8, roughness: .35 }), new T.MeshStandardMaterial({ map: discTop, metalness: .55, roughness: .45 }), new T.MeshStandardMaterial({ color: '#111' })]
+  const disc = new T.Mesh(new T.CylinderGeometry(1, 1.03, DISC_H, 96), discMat); disc.position.y = DISC_H / 2; disc.receiveShadow = true; turntable.add(disc)
+  const glowRing = new T.Mesh(new T.TorusGeometry(1.032, .012, 8, 160), new T.MeshBasicMaterial({ color: '#59616b', toneMapped: false })); glowRing.rotation.x = PI / 2; glowRing.position.y = DISC_H * .55; turntable.add(glowRing)
+  const glowRing2 = new T.Mesh(new T.TorusGeometry(1.0, .006, 6, 160), new T.MeshBasicMaterial({ color: '#f0a43a', toneMapped: false })); glowRing2.rotation.x = PI / 2; glowRing2.position.y = DISC_H + .002; turntable.add(glowRing2)
+  const halo = new T.Mesh(new T.RingGeometry(1.03, 1.6, 96), new T.MeshBasicMaterial({ map: canvasTexture(256, 8, (g, W, H) => { const gr = g.createLinearGradient(0, 0, W, 0); gr.addColorStop(0, 'rgba(210,220,232,.13)'); gr.addColorStop(1, 'rgba(210,220,232,0)'); g.fillStyle = gr; g.fillRect(0, 0, W, H) }), transparent: true, depthWrite: false, toneMapped: false }))
+  { const uv = halo.geometry.attributes.uv, p = halo.geometry.attributes.position; for (let i = 0; i < uv.count; i++) uv.setXY(i, (hypot(p.getX(i), p.getY(i)) - 1.03) / .57, .5) }
+  halo.rotation.x = -PI / 2; halo.position.y = .01; menuScene.add(halo)
+  const spot = new T.SpotLight('#ffffff', 60, 0, .5, .6, 1.2); spot.position.set(0, 26, 6); spot.target.position.set(0, 0, 0); menuScene.add(spot, spot.target)
+
+  function showPreview(id) {
+    if (preview) { turntable.remove(preview); disposeTree(preview) }
+    const spec = AIRCRAFT_BY_ID[id]
+    previewId = id
+    if (!Models.ready(id)) Models.ensure(id).then(ok => { if (ok && previewId === id) showPreview(id) })
+    preview = Models.build(spec, { number: '01' })
+    Models.animate(preview, { pitch: 0, roll: 0, gear: 1 })
+    const R = spec.length * .6 + 1.6
+    disc.scale.set(R, 1, R); glowRing.scale.set(R, R, 1); glowRing2.scale.set(R, R, 1); halo.scale.set(R, R, 1)
+    preview.position.y = spec.gear.h + DISC_H; catcher.position.y = DISC_H + .005; catcher.scale.setScalar(R / 60)
+    preview.traverse(o => { if (o.isMesh) o.castShadow = true })
+    turntable.add(preview); turntable.add(catcher)
+  }
+
+  // ---- Resize / quality ----
+  function resize() {
+    const pr = [.75, 1, min(1.5, devicePixelRatio), min(2, devicePixelRatio)][save.quality]
+    renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight, false)
+    camera.aspect = menuCam.aspect = innerWidth / innerHeight
+    camera.updateProjectionMatrix(); menuCam.updateProjectionMatrix()
+    HUD.resize(); Effects.resize(innerHeight, camera.fov)
+  }
+  addEventListener('resize', resize)
+  renderer.shadowMap.enabled = true
+
+  // Drag-to-rotate in the hangar.
+  let drag = null
+  canvas.addEventListener('pointerdown', e => { if (state === 'menu') { drag = { x: e.clientX, y: e.clientY }; orbit.auto = false } })
+  addEventListener('pointermove', e => { if (drag && state === 'menu') { orbit.yaw -= (e.clientX - drag.x) * .008; orbit.pitch = clamp(orbit.pitch + (e.clientY - drag.y) * .005, .02, 1.2); drag.x = e.clientX; drag.y = e.clientY } })
+  addEventListener('pointerup', () => { if (drag) setTimeout(() => { if (!drag) orbit.auto = true }, 2500); drag = null })
+
+  function renderMenu(dt) {
+    if (!preview) return
+    if (orbit.auto) orbit.yaw += dt * .22
+    turntable.rotation.y = -orbit.yaw
+    // Frame the turntable inside the free stage area between the menu panels (measured from the
+    // DOM every frame, so it holds at any window size, zoom level or orientation).
+    const spec = preview.userData.spec, W = innerWidth, H = innerHeight
+    const st = $('#stage').getBoundingClientRect()
+    const sw = st.width > 40 ? st.width : W, sh = st.height > 40 ? st.height : H
+    const cx = st.width > 40 ? st.left + sw / 2 : W / 2, cy = st.height > 40 ? st.top + sh / 2 : H / 2
+    const R = spec.length * .6 + 1.6, k = 2 * Math.tan(menuCam.fov * DEG / 2) / H
+    const ext = Math.max(2 * R, spec.span), hgt = 2 * R * sin(orbit.pitch) + (spec.gear.h + 3.5) * cos(orbit.pitch)
+    const d = Math.max(ext / .94 / (k * sw), hgt / .86 / (k * sh))
+    const tgt = new V3(0, DISC_H + (spec.gear.h + 1.2) * .5, 0)
+    menuCam.position.setFromSphericalCoords(d, PI / 2 - orbit.pitch, 0).add(tgt)
+    menuCam.lookAt(tgt)
+    menuCam.setViewOffset(W, H, W / 2 - cx, H / 2 - cy, W, H)
+    renderer.setClearColor(0x000000, 0)
+    renderer.toneMappingExposure = 1.05
+    renderer.render(menuScene, menuCam)
+  }
+
+  // ---- Session ----
+  function start(opts) {
+    // Real 3D model still loading: show a toast and start as soon as it is ready.
+    if (!Models.ready(opts.aircraft)) { UI.toast && UI.toast('Loading aircraft…'); Models.ensure(opts.aircraft).then(() => start(opts)); return }
+    Sound.init()
+    clearSession()
+    const spec = AIRCRAFT_BY_ID[opts.aircraft]
+    const quality = save.quality
+    World.build(scene, opts.map, opts.time, opts.weather, quality)
+    const elev = opts.map === 2 ? 4 : 0
+    Base.build(scene, opts.time === 3, elev)
+    Effects.init(scene, quality); Weapons.init(scene)
+    renderer.shadowMap.enabled = quality >= 2
+    renderer.toneMappingExposure = opts.time === 3 ? .85 : 1
+    camera.clearViewOffset()
+
+    const a = new Aircraft(spec); a.gunDef = Weapons.gunFor(spec)
+    const model = Models.build(spec, { number: String(10 + floor(Math.random() * 80)) })
+    scene.add(model); a.model = model; Effects.attachFlames(model)
+    a.onHitSound = () => { Sound.fx.hit(); HUD.message('HIT', '#ff4a3a', 1) }
+    S = {
+      opts, mode: opts.mode, player: a, model, enemies: [], view: 'chase', weapon: 'gun', locked: null,
+      wave: 0, waveTimer: 20, kills: 0, time: 0, airTime: 0, xp: 0, landings: 0, bestLanding: null, rearm: 0,
+      cam: { q: new Q4(), pos: new V3(), flyby: null, prev: new V3(), vel: new V3(), shake: 0 },
+      endT: 0, ended: false, result: null, tutorial: opts.mode === 'school' ? 0 : -1, elev, touchdownT: 0, stoppedT: 0
+    }
+    if (opts.mode === 'landing') {
+      const d = 10000, h = elev + d * tan(3 * DEG) + 3
+      a.reset(new V3(0, h, Base.RUNWAY.halfLength + d), 0, spec.vApproach + 6, false)
+      a.gearDown = true; a.gear = 1; a.flaps = 1; a.rpm = .86
+      a.quat.setFromEuler(new T.Euler(2 * DEG, 0, 0, 'YXZ')); a.vel.set(0, -(spec.vApproach + 6) * tan(3 * DEG), -(spec.vApproach + 6))
+      a.vhatPrev.copy(a.vel).normalize()
+      Input.state.throttle = .62
+    } else {
+      a.reset(new V3(0, elev + spec.gear.h, Base.RUNWAY.halfLength - 110), 0, 0, true)
+      a.settle(elev)
+      Input.state.throttle = 0
+    }
+    a.events.length = 0
+    S.cam.q.copy(a.quat)
+    Sound.buildEngine(spec)
+    Input.enabled = true; Input.clearPressed()
+    HUD.clear()
+    document.body.className = Input.touch ? 'touch' : ''
+    $('#menu').hidden = true; $('#flight').hidden = false
+    $('#tutorial').hidden = S.tutorial < 0
+    renderer.setClearColor(0x000000, 1)
+    state = 'flying'
+    Portal.gameplay(true)
+    resize()
+    HUD.message(opts.mode === 'landing' ? 'Final approach · follow the ILS' : opts.mode === 'combat' ? 'Scramble! Take off — bandits expected' : 'Cleared for take-off, runway 36', '#59ff8a', 5)
+    save.flights++; store()
+  }
+
+  function clearSession() {
+    if (!S) return
+    for (const e of S.enemies) { Sound.removeEnemy(e.id); if (e.model.parent) { scene.remove(e.model); disposeTree(e.model) } }
+    if (S.model.parent) { scene.remove(S.model) }
+    disposeTree(S.model)
+    Effects.clear(); Weapons.clear(); World.clear(); Base.clear(scene)
+    Sound.silence(); Sound.stopEngine()
+    S = null
+  }
+
+  // ---- Combat ----
+  function spawnWave() {
+    S.wave++
+    const n = min(4, 1 + floor((S.wave - 1) / 2)), p = S.player
+    const pool = AIRCRAFT.filter(x => x.id !== p.spec.id)
+    for (const x of pool) if (!Models.ready(x.id)) Models.ensure(x.id)   // background preload for later waves
+    for (let i = 0; i < n; i++) {
+      const spec = pool[floor(Math.random() * pool.length)]
+      const brg = rand(0, TAU), dist = rand(14000, 20000)
+      const pos = new V3(p.pos.x + sin(brg) * dist, 0, p.pos.z + cos(brg) * dist)
+      pos.y = max(World.surfaceAt(pos.x, pos.z) + 1500, rand(2500, 5500))
+      const a = new Aircraft(spec, { ai: true }); a.gunDef = Weapons.gunFor(spec)
+      const heading = atan2(-(p.pos.x - pos.x), -(p.pos.z - pos.z))
+      a.reset(pos, heading, 240, false); a.gearDown = false; a.gear = 0; a.flaps = 0; a.rpm = .95; a.throttle = 1
+      const model = Models.build(spec, { number: String(10 + i) }); scene.add(model); a.model = model; Effects.attachFlames(model)
+      const pilot = new AIPilot(a, S.opts.difficulty); pilot.target = p
+      S.enemies.push({ id: 'e' + S.wave + '_' + i, a, model, pilot, gone: 0 })
+    }
+    HUD.message(`WAVE ${S.wave}: ${n} bandit${n > 1 ? 's' : ''} inbound`, '#ffc24a', 5)
+    Sound.fx.beep(700, .2)
+  }
+
+  function combatUpdate(dt) {
+    const alive = S.enemies.filter(e => !e.a.crashed)
+    if (!alive.length && !S.player.crashed) {
+      if (S.player.onGround && S.wave === 0) { S.waveTimer = max(S.waveTimer, 6) }
+      S.waveTimer -= dt
+      if (S.waveTimer <= 0 && (!S.player.onGround || S.time > 90)) { spawnWave(); S.waveTimer = 25 }
+    }
+  }
+
+  function onEnemyDown(e) {
+    const a = e.a
+    Effects.explosion(a.pos, a.vel, 1.2); Sound.fx.explosion(a.pos.distanceTo(camera.position), 1.2)
+    Effects.breakUp(e.model, a.vel)
+    Sound.removeEnemy(e.id)
+    if (S.locked === a) S.locked = null
+    if (a.killedBy === S.player) {
+      S.kills++; S.xp += [100, 150, 220][S.opts.difficulty]
+      HUD.message('SPLASH ONE — ' + a.spec.name, '#ffc24a', 4)
+      if (S.kills % 3 === 0) Portal.happy()
+      if (!S.enemies.some(x => !x.a.crashed)) { HUD.message('Wave cleared. Land at base to rearm, or wait for the next wave.', '#59ff8a', 6); S.waveTimer = 30 }
+    }
+  }
+
+  // ---- Player actions ----
+  function handleActions() {
+    const a = S.player
+    if (Input.take('pause')) return pause()
+    if (Input.take('camera')) { const v = ['chase', 'cockpit', 'orbit', 'flyby']; S.view = v[(v.indexOf(S.view) + 1) % v.length]; S.cam.flyby = null; Input.state.look.x = Input.state.look.y = 0; HUD.message('View: ' + S.view, '#59ff8a', 1.2) }
+    if (Input.take('hud')) HUD.visible = !HUD.visible
+    if (Input.take('mute')) Sound.setMuted(!Sound.muted)
+    if (a.crashed) return
+    if (Input.take('gear')) {
+      if (a.onGround) HUD.message('Gear handle locked on the ground', '#ffc24a', 2)
+      else { a.gearDown = !a.gearDown; Sound.fx.gear(a.gearDown); HUD.message(a.gearDown ? 'Gear down' : 'Gear up', '#59ff8a', 1.5) }
+    }
+    if (Input.take('weapon')) {
+      const order = ['gun', 'ir', 'rdr'].filter(w => w === 'gun' ? a.spec.gun > 0 : a.spec[w] > 0)
+      S.weapon = order[(order.indexOf(S.weapon) + 1) % order.length] || 'gun'
+      Sound.fx.click()
+    }
+    if (Input.take('lock')) lockTarget(true)
+    if (Input.take('flare')) { if (Weapons.dispense(a)) Sound.fx.flare() }
+    if (Input.take('eject') && (a.health.hull < 60 || a.fire)) { HUD.message('EJECT! EJECT!', '#ff4a3a', 3); a.crash('Ejected', true); S.ejected = true }
+    if (Input.take('fire') && S.weapon !== 'gun') fireMissile()
+  }
+
+  function lockTarget(cycle) {
+    const a = S.player, fwd = a.axis(FWD, new V3())
+    const cands = S.enemies.filter(e => !e.a.crashed && (Weapons.canRadarLock(a, e.a) || e.a.pos.distanceTo(a.pos) < 9000)).map(e => e.a)
+    if (!cands.length) { S.locked = null; return }
+    cands.sort((x, y) => _v1.copy(y.pos).sub(a.pos).normalize().dot(fwd) - _v2.copy(x.pos).sub(a.pos).normalize().dot(fwd))
+    if (cycle && S.locked && cands.includes(S.locked)) S.locked = cands[(cands.indexOf(S.locked) + 1) % cands.length]
+    else S.locked = cands[0]
+    Sound.fx.beep(1200, .06)
+  }
+
+  function fireMissile() {
+    const a = S.player, kind = S.weapon, t = S.locked
+    if (a.stores[kind] <= 0) { HUD.message('No ' + MISSILE[kind].name + ' left', '#ffc24a', 1.5); return }
+    if (kind === 'ir') {
+      const tgt = seekerTarget()
+      if (!tgt || Weapons.irSeeker(a, tgt) < 2) { HUD.message('NO TONE', '#ffc24a', 1.2); return }
+      Weapons.fireMissile(a, 'ir', tgt); HUD.message('FOX 2', '#59ff8a', 1.5)
+    } else {
+      if (!t || !Weapons.canRadarLock(a, t)) { HUD.message('NO RADAR LOCK — press T', '#ffc24a', 1.5); return }
+      if (t.pos.distanceTo(a.pos) < MISSILE.rdr.minRange) { HUD.message('TOO CLOSE', '#ffc24a', 1.2); return }
+      Weapons.fireMissile(a, 'rdr', t); HUD.message('FOX 3', '#59ff8a', 1.5)
+    }
+    Sound.fx.missile()
+  }
+  function seekerTarget() {
+    const a = S.player
+    if (S.locked && !S.locked.crashed && Weapons.irSeeker(a, S.locked)) return S.locked
+    let best = null, bd = 0
+    for (const e of S.enemies) { if (e.a.crashed) continue; const s = Weapons.irSeeker(a, e.a); if (s > bd) { bd = s; best = e.a } }
+    return best
+  }
+
+  // ---- Camera ----
+  const lookQ = new Q4(), tmpE = new T.Euler()
+  function updateCamera(dt) {
+    const a = S.player, c = S.cam, look = Input.state.look, spec = a.spec
+    let fov = 62
+    S.model.visible = true; S.model.userData.glass.visible = true; S.model.userData.setCockpit && S.model.userData.setCockpit(false)
+    if (S.ended) {
+      // Slow orbit around the crash site.
+      c.crashYaw = (c.crashYaw || a.heading) + dt * .15
+      const center = S.crashPos || a.pos, r = 60
+      camera.position.set(center.x + sin(c.crashYaw) * r, max(center.y, World.surfaceAt(center.x, center.z)) + 22, center.z + cos(c.crashYaw) * r)
+      camera.up.set(0, 1, 0); camera.lookAt(center)
+    } else if (S.view === 'chase') {
+      const dist = (spec.length * 1.2 + 7) * (1 + Input.state.zoom), up = dist * .22
+      lookQ.setFromEuler(tmpE.set(-look.y * .8, -look.x, 0, 'YXZ'))
+      const target = a.quat.clone().multiply(lookQ)
+      c.q.slerp(target, 1 - exp(-dt * (a.onGround ? 10 : 6)))
+      const off = new V3(0, up, dist).applyQuaternion(c.q)
+      camera.position.copy(a.pos).add(off)
+      camera.up.set(0, 1, 0).applyQuaternion(c.q)
+      camera.lookAt(_v1.copy(a.pos).add(new V3(0, up * .45, 0).applyQuaternion(c.q)))
+      fov = 60 + 10 * clamp(a.ias / 450, 0, 1)
+    } else if (S.view === 'cockpit') {
+      const eye = S.model.userData.eye.clone().applyQuaternion(a.quat)
+      camera.position.copy(a.pos).add(eye)
+      lookQ.setFromEuler(tmpE.set(-look.y * .8 - 4 * DEG, -look.x, 0, 'YXZ'))
+      camera.quaternion.copy(a.quat).multiply(lookQ)
+      S.model.userData.glass.visible = false; S.model.userData.setCockpit && S.model.userData.setCockpit(true)
+      fov = 72
+    } else if (S.view === 'orbit') {
+      const dist = (spec.length * 1.6 + 10) * (1 + Input.state.zoom)
+      camera.position.copy(a.pos).add(new V3().setFromSphericalCoords(dist, PI / 2 - .25 - look.y, PI + a.heading - look.x))
+      camera.up.set(0, 1, 0); camera.lookAt(a.pos)
+    } else if (S.view === 'flyby') {
+      // Spectator spot well ahead of the jet: hear it approach, pass close by, and roar away.
+      if (!c.flyby || c.flyby.distanceTo(a.pos) > 3000 || _v1.copy(a.pos).sub(c.flyby).dot(a.vel) > 0 && c.flyby.distanceTo(a.pos) > 1200) {
+        const right = a.axis(RIGHT, new V3()), ahead = clamp(1700 / max(a.vel.length(), 60), 3, 9)
+        c.flyby = a.pos.clone().addScaledVector(a.vel, ahead).addScaledVector(right, (30 + a.spec.semi) * (Math.random() < .5 ? -1 : 1)).add(new V3(0, 6 + Math.random() * 12, 0))
+        c.flyby.y = max(c.flyby.y, a.groundHeight(c.flyby.x, c.flyby.z) + 3)
+      }
+      camera.position.copy(c.flyby); camera.up.set(0, 1, 0); camera.lookAt(a.pos)
+      fov = clamp(30 * 400 / (c.flyby.distanceTo(a.pos) + 100), 12, 55)
+    }
+    // Shake from buffet, runway roll and the gun.
+    // Smoothed (band-limited) shake: runway rumble grows with speed, buffet, gun, impacts.
+    const ext = S.view === 'cockpit' ? 1 : .35
+    const shake = (a.buffet * (S.view === 'cockpit' ? .03 : .06) + (a.onGround ? min(a.groundSpeed, 90) * .00012 * ext : 0) + (S.gunFiring ? .012 : 0) + c.shake) * (S.ended ? 0 : 1)
+    if (!c.sv) c.sv = new V3(), c.st = new V3()
+    if (Math.random() < dt * 14) c.st.set(rand(-1, 1), rand(-1, 1), rand(-1, 1))
+    c.sv.lerp(c.st, 1 - exp(-dt * 18))
+    if (shake > 0) camera.position.addScaledVector(c.sv, shake)
+    c.shake *= exp(-dt * 4)
+    // Keep the camera above ground.
+    const gh = World.surfaceAt(camera.position.x, camera.position.z) + 1
+    if (camera.position.y < gh) camera.position.y = gh
+    if (abs(camera.fov - fov) > .05) { camera.fov = lerp(camera.fov, fov, 1 - exp(-dt * 4)); camera.updateProjectionMatrix(); Effects.resize(innerHeight, camera.fov) }
+    c.vel.copy(camera.position).sub(c.prev).divideScalar(max(dt, 1e-3)); c.prev.copy(camera.position)
+  }
+
+  // ---- Visual effects for an aircraft ----
+  function aircraftFX(a, model, dt) {
+    if (a.crashed) return
+    Effects.updateFlames(model, a, S.time)
+    const q = a.quat, sp = a.spec
+    const tip = sp.wing.sec.at(-1), tipZ = tip[1] + tip[2] * .5 - sp.cgS
+    if (a.pos.y > 8200 && Math.random() < .9) for (const n of model.userData.parts.nozzles) Effects.puff(_v1.set(n.x, n.y, n.z + 4).applyQuaternion(q).add(a.pos), _v2.set(0, 0, 0), 'contrail', 1)
+    if (!a.onGround && a.ias > 70 && (a.gLoad > 4.5 || abs(a.alpha) > 14 * DEG))
+      for (const s of [-1, 1]) Effects.puff(_v1.set(s * (sp.semi - .1), tip[3] || 0, tipZ).applyQuaternion(q).add(a.pos), _v2.copy(a.vel).multiplyScalar(.97), 'vortex', 1)
+    if (!a.onGround && a.pos.y < 5000 && (a.gLoad > 6.5 || (a.mach > .96 && a.mach < 1.04)) && Math.random() < .7)
+      Effects.puff(_v1.set(rand(-sp.semi * .5, sp.semi * .5), .6, rand(-2, 3)).applyQuaternion(q).add(a.pos), _v2.copy(a.vel).multiplyScalar(.9), 'vapor', 1.4)
+    if (a.smoke > 0 && Math.random() < a.smoke * 1.5) Effects.puff(_v1.set(0, 0, sp.length * .35).applyQuaternion(q).add(a.pos), _v2.copy(a.vel).multiplyScalar(.2), 'damage', 1)
+    if (a.fire > 0) { Effects.puff(_v1.set(0, 0, sp.length * .3).applyQuaternion(q).add(a.pos), _v2.copy(a.vel).multiplyScalar(.6), 'fire', 1.3) }
+  }
+
+  // ---- Warnings / HUD state ----
+  function computeILS(a) {
+    if (a.onGround) return null
+    const L = Base.RUNWAY.halfLength, e = S.elev
+    const hd = a.heading
+    let d, ok = false
+    if (cos(hd) > .5) { d = a.pos.z - L; ok = d > 150 }         // landing north on runway 36
+    else if (cos(hd) < -.5) { d = -L - a.pos.z; ok = d > 150 }  // landing south on runway 18
+    if (!ok || d > 22000 || abs(a.pos.x) > d * .35 + 400) return null
+    if (!(S.mode === 'landing' || S.mode === 'school' || a.gearDown)) return null
+    const sx = cos(hd) > 0 ? 1 : -1
+    const loc = -a.pos.x * sx / max(60, d * .045)
+    const want = e + d * tan(3 * DEG), gs = (a.pos.y - want) / max(8, d * .013)
+    const v = a.ias, va = a.spec.vApproach
+    const advice = !a.gearDown ? 'GEAR' : v > va + 15 ? 'FAST' : v < va - 8 ? 'SLOW' : 'ON SPEED'
+    return { loc, gs, dist: d, advice }
+  }
+
+  function warnings(a) {
+    const agl = a.pos.y - a.groundHeight(a.pos.x, a.pos.z)
+    const ahead = _v1.copy(a.pos).addScaledVector(a.vel, 5), gAhead = a.groundHeight(ahead.x, ahead.z)
+    const landing = a.gearDown && Base.onRunway(ahead.x, ahead.z, 200)
+    const threats = Weapons.threatsTo(a)
+    return {
+      stall: !a.onGround && a.ias > 25 && abs(a.alpha) > a.aStall * .88,
+      pullUp: !a.onGround && !landing && (ahead.y < gAhead + 30 || (a.vel.y < -25 && agl / -a.vel.y < 6)),
+      gear: !a.onGround && !a.gearDown && agl < 180 && a.ias < 110 && a.vel.y < -1,
+      bingo: a.fuel < a.spec.fuel * .12,
+      missile: threats.some(m => m.pos.distanceTo(a.pos) < 15000),
+      locked: S.enemies.some(e => !e.a.crashed && e.pilot.radarLocked),
+      radarLock: S.weapon === 'rdr' && S.locked && Weapons.canRadarLock(a, S.locked),
+      seeker: S.weapon === 'ir' && a.stores.ir > 0 ? (S.seekerState || 0) : 0
+    }
+  }
+
+  // ---- Tutorial ----
+  const LESSON = [
+    ['Bring the throttle to <b>100%</b>: hold <b>Shift</b>.', a => a.input.throttle >= .98],
+    ['Accelerate down the runway. Gently pull back with <b>S</b> at about 280 km/h to rotate and lift off.', a => !a.onGround && a.pos.y - S.elev > 15],
+    ['Raise the landing gear with <b>G</b>.', a => !a.gearDown && a.gear < .5],
+    ['Climb to <b>1,000 m</b>. Keep a moderate pitch.', a => a.pos.y - S.elev > 1000],
+    ['Roll with <b>A / D</b>, then pull <b>S</b> to turn. Turn around to fly south (heading 180).', a => cos(a.heading) < -.85],
+    ['Push the throttle past 100% (keep holding <b>Shift</b>) to light the <b>afterburner</b>.', a => a.ab > .5],
+    ['Throttle back with <b>Z</b>. Turn back north and line up with the runway. Follow the magenta <b>ILS</b> lines.', a => cos(a.heading) > .9 && a.pos.z > 4000 && abs(a.pos.x) < 800 && a.pos.z < 16000],
+    ['Lower the gear (<b>G</b>), slow to approach speed and keep the PAPI lights two white, two red.', a => a.gearDown && a.gear > .99],
+    ['Touch down gently on the runway.', a => a.onGround && S.landings > 0],
+    ['Hold <b>B</b> to brake to a stop. Lesson complete!', a => a.onGround && a.groundSpeed < 2]
+  ]
+  const TOUCH_WORDS = { 'Shift': 'slide THR up', 'S': 'the stick (pull back)', 'G': 'GEAR', 'A / D': 'the stick (left/right)', 'Z': 'the THR slider', 'B': 'BRK' }
+  const touchText = t => t.replace(/<b>([^<]+)<\/b>/g, (m, k) => '<b>' + (TOUCH_WORDS[k] || k) + '</b>').replace('hold <b>slide THR up</b>', '<b>slide THR up</b>').replace(' (keep holding <b>slide THR up</b>)', ' (slide THR to the very top)')
+  function tutorialUpdate() {
+    if (S.tutorial < 0 || S.tutorial >= LESSON.length) return
+    const [text, check] = LESSON[S.tutorial]
+    $('#tutorial').innerHTML = `<small>LESSON ${S.tutorial + 1}/${LESSON.length}</small><br>${Input.touch ? touchText(text) : text}`
+    if (check(S.player)) {
+      S.tutorial++; Sound.fx.beep(1100, .1); S.xp += 30
+      if (S.tutorial >= LESSON.length) { save.tutorialDone = true; S.xp += 300; store(); HUD.message('Flight school complete! +300 XP', '#ffc24a', 6); setTimeout(() => end('Lesson complete', true), 2500) }
+    }
+  }
+
+  // ---- Main step ----
+  function step(dt) {
+    const a = S.player
+    S.time += dt
+    Input.poll(dt)
+    if (state === 'flying') handleActions()
+    if (state !== 'flying' && state !== 'ending') return
+    // Controls.
+    if (!a.crashed) {
+      a.input.pitch = Input.axes.pitch; a.input.roll = Input.axes.roll; a.input.yaw = Input.axes.yaw
+      a.input.throttle = Input.state.throttle; a.input.brake = Input.state.brake
+      if (S.opts.assisted) {
+        const agl = a.pos.y - a.groundHeight(a.pos.x, a.pos.z)
+        if (!a.onGround && a.gearDown && agl > 60 && a.vel.y > 2 && a.ias > 90 && S.tutorial < 0 && S.time - (S.liftoffT ?? -99) < 40) { a.gearDown = false; Sound.fx.gear(false); HUD.message('Auto gear up', '#59ff8a', 1.5) }
+        if (!a.onGround && !a.gearDown && agl < 300 && a.ias < 125 && a.vel.y < -1 && hypot(a.pos.x, a.pos.z) < 12000) { a.gearDown = true; Sound.fx.gear(true); HUD.message('Auto gear down', '#59ff8a', 1.5) }
+      }
+    }
+    // AI decisions once per frame, physics in fixed sub-steps.
+    for (const e of S.enemies) e.pilot.update(dt, { onLaunch: (x, k) => { if (x.pos.distanceTo(camera.position) < 6000) Sound.fx.missile() } })
+    const env = { assisted: S.opts.assisted, wind: true, infiniteFuel: S.mode === 'school' }
+    const n = clamp(ceil(dt * 120), 1, 8), h = dt / n
+    for (let i = 0; i < n; i++) { a.update(h, env); for (const e of S.enemies) e.a.update(h, env) }
+    // Player events.
+    for (const ev of a.events) playerEvent(ev)
+    a.events.length = 0
+    for (const e of S.enemies) {
+      for (const ev of e.a.events) if (ev.type === 'crash') onEnemyDown(e)
+      e.a.events.length = 0
+    }
+    // Gun.
+    const gunOn = S.weapon === 'gun' && Input.state.fire && !a.crashed && a.stores.gun > 0
+    if (gunOn) { Weapons.fireGun(a, dt); Sound.startGun(a.gunDef.rate) } else Sound.stopGun()
+    S.gunFiring = gunOn
+    // Sensors.
+    if (S.locked && (S.locked.crashed || S.locked.pos.distanceTo(a.pos) > 70000)) S.locked = null
+    if (S.opts.assisted && !S.locked && S.enemies.some(e => !e.a.crashed)) lockTarget(false)
+    const st = S.weapon === 'ir' ? seekerTarget() : null
+    S.seekerTarget = st; S.seekerState = st ? Weapons.irSeeker(a, st) : 0
+    const all = [a, ...S.enemies.map(e => e.a)]
+    Weapons.update(dt, all, camera.position, ev => { if (ev.target === a) { S.cam.shake = .6; HUD.message('MISSILE HIT', '#ff4a3a', 2) } })
+    Effects.update(dt, camera.position, Weapons.bulletHit(all))
+    // Models follow physics.
+    if (!a.crashed) { S.model.position.copy(a.pos); S.model.quaternion.copy(a.quat); Models.animate(S.model, { pitch: a.input.pitch, roll: a.input.roll, gear: a.gear, aoa: a.alpha, sweep: a.sweep }) }
+    aircraftFX(a, S.model, dt)
+    for (const e of S.enemies) {
+      if (!e.a.crashed) { e.model.position.copy(e.a.pos); e.model.quaternion.copy(e.a.quat); Models.animate(e.model, { pitch: e.a.input.pitch, roll: e.a.input.roll, gear: 0, aoa: e.a.alpha, sweep: e.a.sweep }); aircraftFX(e.a, e.model, dt); Sound.enemy(e.id, e.a, camera.position, S.cam.vel, dt) }
+    }
+    if (S.mode === 'combat') combatUpdate(dt)
+    if (!a.onGround && !a.crashed) S.airTime += dt
+    // Rearm / refuel / repair when stopped at the base.
+    if (a.onGround && !a.crashed && a.groundSpeed < 1 && Base.onPavement(a.pos.x, a.pos.z) && S.landings > 0) {
+      S.rearm += dt
+      if (S.rearm > 4 && S.rearm - dt <= 4) {
+        Object.assign(a.stores, { ir: a.spec.ir, rdr: a.spec.rdr, gun: a.spec.gun, flares: 30, chaff: 30 }); a.fuel = a.spec.fuel * .9
+        for (const k in a.health) a.health[k] = 100; a.fire = 0
+        for (const s of S.model.userData.parts.stores) s.visible = true
+        HUD.message('Rearmed, refuelled and repaired', '#59ff8a', 4)
+        if (S.mode === 'landing') end('Landing complete', true)
+      }
+    } else S.rearm = 0
+    tutorialUpdate()
+    // Out-of-area warning.
+    if (hypot(a.pos.x, a.pos.z) > 40000 && !a.crashed && (S.time * 2 | 0) % 6 === 0) HUD.message('Leaving the area — turn back', '#ffc24a', .6)
+    if (S.ended) { S.endT += dt; if (S.endT > 3.5 && !S.result) showResults() }
+  }
+
+  function playerEvent(ev) {
+    const a = S.player
+    if (ev.type === 'abOn') Sound.fx.abLight()
+    if (ev.type === 'gearLocked') Sound.fx.gearLock()
+    if (ev.type === 'liftoff') { HUD.message('Airborne', '#59ff8a', 2); S.liftoffT = S.time }
+    if (ev.type === 'touchdown') {
+      Sound.fx.touchdown(ev.vy, ev.speed)
+      for (const s of [-1, 1]) for (let i = 0; i < 8; i++) Effects.puff(_v1.set(s * a.spec.gear.main[0], -a.spec.gear.h, a.spec.gear.main[1] - a.spec.cgS).applyQuaternion(a.quat).add(a.pos), _v2.set(rand(-2, 2), 1, rand(0, 4)), 'tyre')
+      const fpm = save.units === 'metric' ? (-ev.vy).toFixed(1) + ' m/s' : round(-ev.vy * 196.85) + ' fpm'
+      HUD.message(`Touchdown: ${ev.grade} (${fpm})`, ev.grade.startsWith('Hard') ? '#ffc24a' : '#59ff8a', 5)
+      if (S.airTime > 20 || S.mode === 'landing') {
+        S.landings++; save.landings++
+        const bonus = { Butter: 150, Smooth: 110, Good: 70, Firm: 35 }[ev.grade.split(' ')[0]] || 10
+        S.xp += bonus; S.bestLanding = S.bestLanding == null ? ev.vy : max(S.bestLanding, ev.vy)
+      }
+      S.cam.shake = clamp(-ev.vy * .08, .05, .5)
+    }
+    if (ev.type === 'tailstrike') { HUD.message('TAIL STRIKE', '#ffc24a', 2.5); Sound.fx.touchdown(-2, 60); S.cam.shake = .3 }
+    if (ev.type === 'belly') { HUD.message('Belly landing!', '#ff4a3a', 3); S.cam.shake = .8 }
+    if (ev.type === 'stopped' && !S.ended) end('Belly landing — aircraft damaged', false)
+    if (ev.type === 'crash') {
+      S.crashPos = a.pos.clone()
+      if (ev.explode) {
+        const water = World.isWater(a.pos.x, a.pos.z)
+        if (water) Effects.splash(a.pos)
+        Effects.explosion(a.pos, a.vel, 1.5, a.pos.y - a.groundHeight(a.pos.x, a.pos.z) < 15)
+        Sound.fx.explosion(5, 1.6)
+        Effects.breakUp(S.model, a.vel)
+      }
+      S.cam.shake = 1
+      end(S.ejected ? 'Ejected safely' : ev.reason, false)
+    }
+  }
+
+  function end(reason, success) {
+    if (S.ended) return
+    S.ended = true; S.endT = 0; S.result = null; S.reason = reason; S.success = success
+    state = 'ending'
+    Sound.stopGun()
+    if (!success) Sound.silence()
+    Portal.gameplay(false)
+  }
+
+  function showResults() {
+    S.result = true
+    const a = S.player
+    const air = round(S.airTime)
+    S.xp += floor(air / 10)
+    if (S.success && S.mode === 'landing') S.xp += 50
+    const before = save.xp
+    save.xp += S.xp; save.kills += S.kills; save.best = max(save.best, S.kills); store()
+    const unlocked = AIRCRAFT.filter(x => UNLOCK_XP[x.id] > before && UNLOCK_XP[x.id] <= save.xp)
+    state = 'over'
+    UI.results({ reason: S.reason, success: S.success, air, kills: S.kills, landings: S.landings, xp: S.xp, wave: S.wave, best: S.bestLanding, gPeak: a.gPeak, unlocked, mode: S.mode })
+  }
+
+  // ---- Pause ----
+  function pause() {
+    if (state !== 'flying') return
+    state = 'paused'; Sound.suspend(); Portal.gameplay(false); Input.enabled = false
+    UI.pauseMenu()
+  }
+  function resume() {
+    if (state !== 'paused') return
+    state = 'flying'; Sound.resume(); Portal.gameplay(true); Input.enabled = true; Input.clearPressed(); last = performance.now()
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
+
+  function toMenu() {
+    clearSession(); state = 'menu'; Input.enabled = false
+    $('#flight').hidden = true; $('#menu').hidden = false; document.body.className = 'menu'
+    HUD.clear(); Portal.gameplay(false)
+    renderer.shadowMap.enabled = true
+    resize()
+  }
+
+  // ---- Frame loop ----
+  function frame(now) {
+    const dt = clamp((now - last) / 1000, 0, .05); last = now
+    fpsAcc[0] += dt; fpsAcc[1]++; if (fpsAcc[0] > .5) { fps = fpsAcc[1] / fpsAcc[0]; fpsAcc[0] = fpsAcc[1] = 0 }
+    if (state === 'menu') renderMenu(dt)
+    else if (S) {
+      if (state === 'flying' || state === 'ending' || state === 'over') step(state === 'over' ? dt * .5 : dt)
+      if (S) {
+        updateCamera(dt)
+        World.update(dt, camera.position, S.player.pos)
+        Base.update(camera.position)
+        Sound.listener(camera)
+        Sound.update(dt, S.player, S.view, state === 'flying' && !S.player.crashed ? warnings(S.player) : {})
+        renderer.render(scene, camera)
+        if (S.view === 'cockpit' && !S.ended) Cockpit.render(renderer, camera, S.player, hudState(), Input.state.look, dt, -4 * DEG)
+        HUD.draw(dt, S.ended ? { player: null } : hudState())
+        if (Input.touch) { const t = min(1.15, Input.state.throttle) / 1.15; $('#thrFill').style.height = t * 100 + '%'; $('#thrKnob').style.bottom = `calc(${t * 100}% - 3px)` }
+      }
+    }
+    requestAnimationFrame(frame)
+  }
+  function hudState() {
+    const a = S.player, w = S.weapon
+    const weapon = { mode: w, label: w === 'gun' ? (a.gunDef.name + ' ' + a.stores.gun) : MISSILE[w].name + ' ' + a.stores[w], seeker: S.seekerState, seekerTarget: S.seekerTarget }
+    if (w === 'ir') { weapon.status = S.seekerState === 2 ? 'TONE · SHOOT' : S.seekerState === 1 ? 'SEEKING' : 'NO TGT'; weapon.statusColor = S.seekerState === 2 ? '#ffc24a' : undefined }
+    if (w === 'rdr') { const ok = S.locked && Weapons.canRadarLock(a, S.locked); const d = ok ? S.locked.pos.distanceTo(a.pos) : 0; weapon.status = !ok ? 'NO LOCK (T)' : d < MISSILE.rdr.range ? 'IN RNG ' + fmt.dist(d) : 'OUT OF RNG'; weapon.statusColor = ok && d < MISSILE.rdr.range ? '#ffc24a' : undefined }
+    if (w === 'gun' && S.locked) weapon.status = 'RNG ' + fmt.dist(S.locked.pos.distanceTo(a.pos))
+    return {
+      player: a, camera, view: S.view, weapon, locked: S.locked, contacts: S.enemies.map(e => e.a), threats: Weapons.threatsTo(a),
+      warn: warnings(a), ils: computeILS(a), radarRange: w === 'rdr' ? 40000 : 20000, fps: save.fps ? fps : 0
+    }
+  }
+
+  function boot() { resize(); requestAnimationFrame(frame) }
+  return { _orbit: (y, p) => { orbit.yaw = y; orbit.pitch = p; orbit.auto = false }, _ils: () => S && computeILS(S.player), _step: dt => { if (S) { step(dt); updateCamera(dt) } }, start, toMenu, pause, resume, boot, showPreview, resize, renderer, get state() { return state }, get session() { return S }, end }
+})()

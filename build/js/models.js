@@ -1,0 +1,673 @@
+// Procedural aircraft models built from the specs in aircraft.js.
+'use strict'
+const Models = (() => {
+  const RING = 40, SUB = 4
+
+  // Geometry accumulator: collects triangles with per-vertex colour, then becomes one mesh.
+  class Builder {
+    constructor() { this.pos = []; this.col = []; this.idx = []; this.paint = [] }
+    add(positions, indices, color, painted = true) {
+      const base = this.pos.length / 3, c = new T.Color(color)
+      for (let i = 0; i < positions.length; i += 3) {
+        this.pos.push(positions[i], positions[i + 1], positions[i + 2])
+        this.col.push(c.r, c.g, c.b); this.paint.push(painted ? 1 : 0)
+      }
+      for (const i of indices) this.idx.push(i + base)
+    }
+    addGeometry(g, color, painted = true, matrix) {
+      g = g.index ? g : g
+      const p = g.attributes.position, v = new V3(), arr = []
+      for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); if (matrix) v.applyMatrix4(matrix); arr.push(v.x, v.y, v.z) }
+      const ind = g.index ? Array.from(g.index.array) : [...Array(p.count).keys()]
+      if (matrix && matrix.determinant() < 0) for (let i = 0; i < ind.length; i += 3) { const t = ind[i + 1]; ind[i + 1] = ind[i + 2]; ind[i + 2] = t }
+      this.add(arr, ind, color, painted)
+      g.dispose()
+    }
+    geometry() {
+      const g = new T.BufferGeometry()
+      g.setAttribute('position', new T.Float32BufferAttribute(this.pos, 3))
+      g.setAttribute('color', new T.Float32BufferAttribute(this.col, 3))
+      g.setIndex(this.idx)
+      g.computeVertexNormals()
+      // Box-projected UVs so the camouflage and panel texture wrap around every surface.
+      const n = g.attributes.normal, p = g.attributes.position, uv = []
+      for (let i = 0; i < p.count; i++) {
+        const ax = abs(n.getX(i)), ay = abs(n.getY(i)), az = abs(n.getZ(i))
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i)
+        if (ay >= ax && ay >= az) uv.push(x / 9, z / 9)
+        else if (ax >= az) uv.push(z / 9, y / 9 + .37)
+        else uv.push(x / 9 + .21, y / 9 + .53)
+      }
+      g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+      return g
+    }
+  }
+
+  // Mirror helper: adds a copy reflected in x with flipped winding.
+  function addMirrored(b, positions, indices, color, painted) {
+    b.add(positions, indices, color, painted)
+    const m = positions.slice(); for (let i = 0; i < m.length; i += 3) m[i] = -m[i]
+    const f = indices.slice(); for (let i = 0; i < f.length; i += 3) { const t = f[i + 1]; f[i + 1] = f[i + 2]; f[i + 2] = t }
+    b.add(m, f, color, painted)
+  }
+
+  // Superellipse ring.
+  function ring(cx, cy, w, top, bottom, nt, nb, z, out) {
+    for (let k = 0; k < RING; k++) {
+      const a = k / RING * TAU, c = cos(a), s = sin(a)
+      const n = s >= 0 ? nt : nb
+      const x = cx + w * sign(c) * pow(abs(c), 2 / n)
+      const y = cy + (s >= 0 ? top : bottom) * sign(s) * pow(abs(s), 2 / n)
+      out.push(x, y, z)
+    }
+  }
+  function loftIndices(rows, capEnd) {
+    const idx = []
+    for (let j = 0; j < rows - 1; j++) for (let k = 0; k < RING; k++) {
+      const a = j * RING + k, b = j * RING + (k + 1) % RING, c = a + RING, d = b + RING
+      idx.push(a, b, c, b, d, c)
+    }
+    return idx
+  }
+
+  // Fuselage loft from [s, w, top, bottom, nTop, nBottom] stations.
+  function fuselage(b, spec, z0, color) {
+    const pos = [], rows = smoothStations(spec.body.map(([s, w, t, bt, nt = 2, nb = 2]) => [s, w, t, bt, nt, nb]))
+    for (const [s, w, t, bt, nt, nb] of rows) ring(0, 0, max(w, .001), max(t, .001), max(bt, .001), nt, nb, s - z0, pos)
+    const idx = loftIndices(rows.length)
+    // Tail cap.
+    const last = (rows.length - 1) * RING, c = pos.length / 3
+    const lz = pos[last * 3 + 2]; pos.push(0, 0, lz)
+    for (let k = 0; k < RING; k++) idx.push(last + k, last + (k + 1) % RING, c)
+    b.add(pos, idx, color)
+    // Open nose (MiG-21 style intake): dark recessed face.
+    const f0 = spec.body[0]
+    if (f0[1] > .05) {
+      const face = []; ring(0, 0, f0[1] * .9, f0[2] * .9, f0[3] * .9, 2, 2, f0[0] - z0 + .35, face); face.push(0, 0, f0[0] - z0 + .35)
+      const fi = []; for (let k = 0; k < RING; k++) fi.push(k, RING, (k + 1) % RING)
+      b.add(face, fi, '#1d1f22', false)
+    }
+  }
+
+  // Catmull-Rom resampling of loft stations (all numeric fields), so lofts are smooth.
+  function smoothStations(st) {
+    if (st.length < 3) return st
+    const out = [], P = i => st[clamp(i, 0, st.length - 1)]
+    for (let i = 0; i < st.length - 1; i++) for (let k = 0; k < SUB; k++) {
+      const t = k / SUB, p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2)
+      out.push(p1.map((_, j) => {
+        const a = p0[j], b = p1[j], c = p2[j], d = p3[j]
+        const v = .5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (-a + 3 * b - 3 * c + d) * t * t * t)
+        return j === 0 ? lerp(b, c, t) : clamp(v, min(b, c) - abs(c - b) * .25, max(b, c) + abs(c - b) * .25)
+      }))
+    }
+    out.push(st.at(-1).slice())
+    return out
+  }
+
+  // Intake ducts / nacelles from [s, x, y, w, h, n].
+  function duct(b, stations, z0, color, darkColor) {
+    const pos = [], rows = smoothStations(stations)
+    for (const [s, x, y, w, h, n] of rows) ring(x, y, w, h, h, n, n, s - z0, pos)
+    const idx = loftIndices(rows.length)
+    const mirror = stations[0][1] !== 0
+    const put = (p, i, c, painted) => mirror ? addMirrored(b, p, i, c, painted) : b.add(p, i, c, painted)
+    put(pos, idx, color, true)
+    // Rounded intake lip.
+    const [s, x, y, w, h, n] = stations[0]
+    const lip = [], li = []
+    for (let q = 0; q <= 4; q++) {
+      const a = q / 4 * PI, k = 1 - .09 * (1 - cos(a)) / 2, dz = sin(a) * .07
+      ring(x, y, w * k, h * k, h * k, n, n, s - z0 + dz, lip)
+    }
+    for (let j = 0; j < 4; j++) for (let k = 0; k < RING; k++) { const a = j * RING + k, bb = j * RING + (k + 1) % RING; li.push(a, bb, a + RING, bb, bb + RING, a + RING) }
+    put(lip, li, color, true)
+    // Dark inlet face, recessed.
+    const face = []
+    ring(x, y, w * .9, h * .9, h * .9, n, n, s - z0 + .35, face)
+    face.push(x, y, s - z0 + .35)
+    const fi = []; for (let k = 0; k < RING; k++) fi.push(k, RING, (k + 1) % RING)
+    put(face, fi, darkColor, false)
+    // Cap the rear end.
+    const L = stations.at(-1), back = []
+    ring(L[1], L[2], L[3], L[4], L[4], L[5], L[5], L[0] - z0, back); back.push(L[1], L[2], L[0] - z0)
+    const bi = []; for (let k = 0; k < RING; k++) bi.push(k, (k + 1) % RING, RING)
+    put(back, bi, color, true)
+  }
+
+  // Airfoil profile sampled at cosine-spaced chord stations (NACA 4-digit symmetric).
+  const NP = 9
+  const chordU = [...Array(NP).keys()].map(i => (1 - cos(i / (NP - 1) * PI)) / 2)
+  function halfThickness(u, tr) { return 5 * tr * (.2969 * sqrt(u) - .126 * u - .3516 * u * u + .2843 * u ** 3 - .1036 * u ** 4) }
+
+  // Lifting surface. sections: [span, sLE, chord, offset]. Returns positions/indices in
+  // (span, thick, chord) local space mapped by `vertical`.
+  function surface(sections, tr, z0, vertical) {
+    const pos = [], idx = [], K = NP * 2 - 2
+    const put = (sp, th, ch) => vertical ? pos.push(th, sp, ch) : pos.push(sp, th, ch)
+    for (const [sp, le, c, off = 0] of sections) {
+      const t = max(tr * c, .035)
+      for (let i = 0; i < NP; i++) put(sp, off + halfThickness(chordU[i], t / c) * c, le + chordU[i] * c - z0)
+      for (let i = NP - 2; i >= 1; i--) put(sp, off - halfThickness(chordU[i], t / c) * c, le + chordU[i] * c - z0)
+    }
+    for (let j = 0; j < sections.length - 1; j++) for (let k = 0; k < K; k++) {
+      const a = j * K + k, bb = j * K + (k + 1) % K, c = a + K, d = bb + K
+      if (vertical) idx.push(a, c, bb, bb, c, d); else idx.push(a, bb, c, bb, d, c)
+    }
+    // Tip cap.
+    const last = (sections.length - 1) * K, ctr = pos.length / 3, L = sections.at(-1)
+    put(L[0], L[3] || 0, L[1] + L[2] * .45 - z0)
+    for (let k = 0; k < K; k++) vertical ? idx.push(last + k, ctr, last + (k + 1) % K) : idx.push(last + k, last + (k + 1) % K, ctr)
+    return { pos, idx }
+  }
+
+  function addSurface(b, def, z0, color) {
+    if (!def) return
+    const { pos, idx } = surface(def.sec, def.t || .045, z0, false)
+    addMirrored(b, pos, idx, color, true)
+  }
+
+  // A movable surface becomes its own mesh around a pivot so it can deflect.
+  function movingSurface(def, z0, side, material, color) {
+    const { pos, idx } = surface(def.sec, def.t || .04, z0, false)
+    const root = def.sec[0], pivotZ = root[1] + root[2] * (def.pivot || .4) - z0
+    const b = new Builder()
+    if (side < 0) {
+      for (let i = 0; i < pos.length; i += 3) pos[i] = -pos[i]
+      for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t }
+    }
+    for (let i = 2; i < pos.length; i += 3) pos[i] -= pivotZ
+    for (let i = 1; i < pos.length; i += 3) pos[i] -= root[3] || 0
+    b.add(pos, idx, color)
+    const m = new T.Mesh(b.geometry(), material)
+    m.position.set(0, root[3] || 0, pivotZ)
+    return m
+  }
+
+  function fin(b, def, z0, color, group, material) {
+    const sides = def.x ? [-1, 1] : [1]
+    for (const s of sides) {
+      const sec = def.sec.map(([h, le, c]) => [h, le, c, 0])
+      const { pos, idx } = surface(sec, .05, z0, true)
+      const m4 = new T.Matrix4().makeRotationZ(-s * def.cant * DEG).setPosition(def.x * s, def.y, 0)
+      const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setIndex(idx)
+      const fb = new Builder(); fb.addGeometry(g, color, true, m4)
+      const mesh = new T.Mesh(fb.geometry(), material); group.add(mesh)
+    }
+  }
+
+  function ventral(b, def, z0, color) {
+    if (!def) return
+    const sides = def.x ? [-1, 1] : [1]
+    for (const s of sides) {
+      const sec = [[0, def.s, def.chord, 0], [def.h, def.s + def.chord * .45, def.chord * .5, 0]]
+      const { pos, idx } = surface(sec, .06, z0, true)
+      const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setIndex(idx)
+      const m4 = new T.Matrix4().makeRotationZ(PI + s * def.cant * DEG).setPosition(def.x * s, -.35, 0)
+      b.addGeometry(g, color, true, m4)
+    }
+  }
+
+  function nozzle(b, n, z0, metal, dark) {
+    const sides = n.x ? [-1, 1] : [1], out = []
+    for (const s of sides) {
+      const x = n.x * s, z = n.s - z0
+      if (n.type === '2d') {
+        const g = new T.BoxGeometry(n.r * 2.1, n.r * 1.5, n.len)
+        b.addGeometry(g, metal, false, new T.Matrix4().makeTranslation(x, n.y, z + n.len / 2))
+        const inner = new T.PlaneGeometry(n.r * 1.8, n.r * 1.1)
+        b.addGeometry(inner, dark, false, new T.Matrix4().makeTranslation(x, n.y, z + n.len + .01))
+        out.push({ x, y: n.y, z: z + n.len, r: n.r * .8, flat: true })
+      } else {
+        // Converging nozzle with overlapping petals (ridged outer shell), darker toward the exit.
+        const prof = [[1, 0], [.99, .2], [.95, .45], [.9, .7], [.86, .92], [.85, 1]].map(([rr, zz]) => new T.Vector2(n.r * rr, n.len * zz))
+        const g = new T.LatheGeometry(prof, 32), gp = g.attributes.position
+        for (let i = 0; i < gp.count; i++) {
+          const px = gp.getX(i), pz = gp.getZ(i), a = Math.atan2(pz, px), yy = gp.getY(i) / n.len
+          const k = 1 + .025 * smooth(.3, .6, yy) * (abs(sin(a * 8)) > .5 ? 1 : -.2)
+          gp.setX(i, px * k); gp.setZ(i, pz * k)
+        }
+        g.computeVertexNormals()
+        b.addGeometry(g, metal, false, new T.Matrix4().makeRotationX(PI / 2).setPosition(x, n.y, z))
+        const turkey = new T.CylinderGeometry(n.r * 1.01, n.r * 1.01, n.len * .38, 32, 1, true)
+        b.addGeometry(turkey, '#55585d', false, new T.Matrix4().makeRotationX(PI / 2).setPosition(x, n.y, z + n.len * .81))
+        const inner = new T.CylinderGeometry(n.r * .8, n.r * .8, .4, 20, 1, true)
+        b.addGeometry(inner, dark, false, new T.Matrix4().makeRotationX(-PI / 2).setPosition(x, n.y, z + n.len - .2))
+        const back = new T.CircleGeometry(n.r * .8, 20)
+        b.addGeometry(back, '#1a1b1e', false, new T.Matrix4().makeTranslation(x, n.y, z + n.len - .35))
+        // Nozzle petals.
+        const petals = new T.TorusGeometry(n.r * .88, .035, 4, 24)
+        b.addGeometry(petals, dark, false, new T.Matrix4().makeTranslation(x, n.y, z + n.len))
+        out.push({ x, y: n.y, z: z + n.len, r: n.r * .78 })
+      }
+    }
+    return out
+  }
+
+  // Interpolate a wing at a spanwise fraction to place stores.
+  function wingStation(wing, f) {
+    const sec = wing.sec, x0 = sec[0][0], x1 = sec.at(-1)[0], x = x0 + (x1 - x0) * f
+    for (let i = 0; i < sec.length - 1; i++) {
+      const a = sec[i], c = sec[i + 1]
+      if (x <= c[0] + 1e-6) { const t = (x - a[0]) / (c[0] - a[0]); return { x, le: lerp(a[1], c[1], t), c: lerp(a[2], c[2], t), y: lerp(a[3] || 0, c[3] || 0, t) } }
+    }
+    const L = sec.at(-1); return { x: L[0], le: L[1], c: L[2], y: L[3] || 0 }
+  }
+
+  // Shared missile mesh factory (also used for launched missiles).
+  const missileCache = {}
+  function missileGeometry(kind) {
+    if (missileCache[kind]) return missileCache[kind]
+    const len = kind === 'ir' ? 2.9 : 3.66, r = kind === 'ir' ? .064 : .089
+    const b = new Builder()
+    b.addGeometry(new T.CylinderGeometry(r, r, len * .86, 12), '#e9ebe8', false, new T.Matrix4().makeRotationX(PI / 2).setPosition(0, 0, len * .07))
+    b.addGeometry(new T.ConeGeometry(r, len * .14, 12), kind === 'ir' ? '#2d3540' : '#d9dbd6', false, new T.Matrix4().makeRotationX(-PI / 2).setPosition(0, 0, -len * .43))
+    b.addGeometry(new T.CylinderGeometry(r * .99, r * .99, .08, 12), '#c8a23c', false, new T.Matrix4().makeRotationX(PI / 2).setPosition(0, 0, -len * .25))
+    for (let k = 0; k < 4; k++) {
+      const a = k * PI / 2 + PI / 4
+      for (const [z, sz] of [[len * .4, .2], [-len * .28, .12]]) {
+        const fin = new T.BoxGeometry(.008, sz, sz * 1.4)
+        b.addGeometry(fin, '#d8d9d4', false, new T.Matrix4().makeRotationZ(a).setPosition(cos(a + PI / 2) * (r + sz / 2) * -1, sin(a + PI / 2) * (r + sz / 2) * -1, z))
+      }
+    }
+    return (missileCache[kind] = b.geometry())
+  }
+  const missileMaterial = new T.MeshStandardMaterial({ vertexColors: true, roughness: .45, metalness: .2 })
+
+  // Camouflage / panel texture per paint scheme.
+  const skinCache = {}
+  function skin(spec) {
+    const key = spec.paint.join() + (spec.camo ? 'c' : '')
+    if (skinCache[key]) return skinCache[key]
+    seed = 31 + key.length * 7
+    const t = canvasTexture(1024, 1024, (g, W, H) => {
+      const [base, dark, light] = spec.paint
+      g.fillStyle = base; g.fillRect(0, 0, W, H)
+      // Soft camouflage blotches.
+      const blobs = spec.camo ? 70 : 34
+      for (let i = 0; i < blobs; i++) {
+        g.fillStyle = spec.camo ? (i % 3 === 0 ? dark : i % 3 === 1 ? light : base) : (i % 2 ? dark : light)
+        g.globalAlpha = spec.camo ? .95 : .35
+        g.beginPath()
+        const cx = rng() * W, cy = rng() * H, r = 50 + rng() * 140
+        for (let k = 0; k <= 12; k++) { const a = k / 12 * TAU, rr = r * (.6 + rng() * .5); g.lineTo(cx + cos(a) * rr * 1.5, cy + sin(a) * rr) }
+        g.fill()
+      }
+      g.globalAlpha = 1
+      // Weathering speckle.
+      for (let i = 0; i < 9000; i++) { g.fillStyle = rng() > .5 ? 'rgba(255,255,255,.035)' : 'rgba(0,0,0,.045)'; g.fillRect(rng() * W, rng() * H, 2 + rng() * 5, 1 + rng() * 3) }
+      // Panel lines and fasteners (shared layout with the normal map).
+      g.globalCompositeOperation = 'multiply'; g.globalAlpha = .32; g.drawImage(panels(), 0, 0, W, H)
+      g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1
+      // Exhaust/gun soot streaks and leading-edge wear.
+      for (let i = 0; i < 14; i++) { g.fillStyle = 'rgba(30,30,30,.05)'; g.fillRect(rng() * W, rng() * H, 60 + rng() * 200, 6 + rng() * 14) }
+    })
+    t.userData.shared = true
+    return (skinCache[key] = t)
+  }
+
+  let envMap = null, rendererRef = null, pmremEnv = null
+  function setRenderer(r) { rendererRef = r }
+  function environment() {
+    if (pmremEnv) return pmremEnv
+    if (!envMap) envMap = canvasTexture(512, 256, (g, W, H) => {
+      const gr = g.createLinearGradient(0, 0, 0, H)
+      for (const [x, c] of [[0, '#2a4d78'], [.4, '#9cc0e0'], [.5, '#e9efe9'], [.52, '#7b7a70'], [.75, '#4a4b44'], [1, '#2a2b28']]) gr.addColorStop(x, c)
+      g.fillStyle = gr; g.fillRect(0, 0, W, H)
+      for (let i = 0; i < 40; i++) { g.fillStyle = 'rgba(255,255,255,.25)'; g.beginPath(); g.ellipse(rng() * W, 40 + rng() * 70, 30 + rng() * 60, 6 + rng() * 10, 0, 0, TAU); g.fill() }
+    })
+    envMap.mapping = T.EquirectangularReflectionMapping
+    envMap.userData.shared = true
+    if (rendererRef) {
+      const pm = new T.PMREMGenerator(rendererRef)
+      pmremEnv = pm.fromEquirectangular(envMap).texture; pmremEnv.userData.shared = true; pm.dispose()
+      return pmremEnv
+    }
+    return envMap
+  }
+
+  // Engraved panel lines, access panels and rivet rows: one shared height map, turned into a
+  // normal map (and multiplied into every skin for the subtle dark lines).
+  let panelCanvas = null, panelNormal = null
+  function panels() {
+    if (panelCanvas) return panelCanvas
+    seed = 2024
+    const W = 1024
+    panelCanvas = document.createElement('canvas'); panelCanvas.width = panelCanvas.height = W
+    const g = panelCanvas.getContext('2d')
+    g.fillStyle = '#fff'; g.fillRect(0, 0, W, W)
+    g.strokeStyle = '#6a6a6a'; g.lineWidth = 2
+    const xs = [0]; while (xs.at(-1) < W) xs.push(xs.at(-1) + 70 + floor(rng() * 5) * 22)
+    for (let i = 0; i < xs.length - 1; i++) {
+      g.beginPath(); g.moveTo(xs[i], 0); g.lineTo(xs[i], W); g.stroke()
+      let y = 0
+      while (y < W) { const h = 60 + floor(rng() * 6) * 24; g.beginPath(); g.moveTo(xs[i], y); g.lineTo(xs[i + 1], y); g.stroke(); y += h }
+    }
+    // Access panels with rounded corners and fastener rows.
+    for (let i = 0; i < 60; i++) {
+      const x = rng() * W, y = rng() * W, w = 24 + rng() * 60, h = 18 + rng() * 40
+      g.strokeStyle = '#777'; g.lineWidth = 1.6; g.beginPath(); g.roundRect(x, y, w, h, 4); g.stroke()
+      g.fillStyle = '#8a8a8a'; for (let k = 4; k < w; k += 9) { g.fillRect(x + k, y + 3, 1.5, 1.5); g.fillRect(x + k, y + h - 4, 1.5, 1.5) }
+    }
+    g.fillStyle = '#9a9a9a'
+    for (const x of xs) for (let y = 4; y < W; y += 11) g.fillRect(x + 4, y, 1.6, 1.6)
+    return panelCanvas
+  }
+  function panelNormalMap() {
+    if (panelNormal) return panelNormal
+    const c = panels(), W = c.width, src = c.getContext('2d').getImageData(0, 0, W, W).data
+    const out = document.createElement('canvas'); out.width = out.height = W
+    const og = out.getContext('2d'), img = og.createImageData(W, W), d = img.data
+    const H = (x, y) => src[(((y + W) % W) * W + ((x + W) % W)) * 4] / 255
+    for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+      const dx = (H(x + 1, y) - H(x - 1, y)) * 2.2, dy = (H(x, y + 1) - H(x, y - 1)) * 2.2
+      const l = Math.hypot(dx, dy, 1), i = (y * W + x) * 4
+      d[i] = (-dx / l * .5 + .5) * 255; d[i + 1] = (dy / l * .5 + .5) * 255; d[i + 2] = (1 / l * .5 + .5) * 255; d[i + 3] = 255
+    }
+    og.putImageData(img, 0, 0)
+    panelNormal = new T.CanvasTexture(out); panelNormal.wrapS = panelNormal.wrapT = T.RepeatWrapping; panelNormal.anisotropy = 8
+    panelNormal.userData.shared = true
+    return panelNormal
+  }
+
+  function tailNumber(text, color) {
+    return canvasTexture(256, 128, g => {
+      g.clearRect(0, 0, 256, 128); g.fillStyle = color; g.font = 'bold 72px Arial'; g.textAlign = 'center'; g.fillText(text, 128, 92)
+    })
+  }
+
+  // ---- Real 3D models (glTF, CC-BY from Sketchfab) ------------------------------------------
+  // Loaded on demand from models/<id>.js (base64 glb), oriented and scaled to the spec, cached.
+  const glbCache = {}, glbPending = {}
+  const ready = id => !hasModel(id) || !!glbCache[id]
+  const hasModel = id => typeof MODEL_MANIFEST !== 'undefined' && !!MODEL_MANIFEST[id]
+  function ensure(id) {
+    if (!hasModel(id) || glbCache[id]) return Promise.resolve(!!glbCache[id])
+    if (glbPending[id]) return glbPending[id]
+    return (glbPending[id] = new Promise(resolve => {
+      const done = () => {
+        const b64 = window.MODEL_DATA && MODEL_DATA[id]
+        if (!b64) return resolve(false)
+        const bin = atob(b64), buf = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i)
+        delete MODEL_DATA[id]
+        new GLTFLoader().parse(buf.buffer, '', gltf => { try { glbCache[id] = prepareGLB(gltf.scene, AIRCRAFT_BY_ID[id]) } catch (e) { console.warn('model', id, e) } resolve(!!glbCache[id]) }, e => { console.warn('model', id, e); resolve(false) })
+      }
+      if (window.MODEL_DATA && MODEL_DATA[id]) return done()
+      const s = document.createElement('script'); s.src = 'models/' + id + '.js'; s.onload = done; s.onerror = () => resolve(false)
+      document.head.appendChild(s)
+    }))
+  }
+  const GEAR_RE = /gear|wheel|tire|tyre|strut|oleo|landing|chassis|shassi/i
+  const GLASS_RE = /canopy|glass|windshield|windscreen|cockpit_?gl|fonar/i
+  const STORE_RE = /missile|aim[-_ ]?\d|r-?7[37]|r-?27|meteor|mica|pylon|bomb|tank|weapon|rocket|gbu|jdam|pl-?\d|sidewinder|amraam|launcher/i
+  function prepareGLB(scene, spec) {
+    scene.updateMatrixWorld(true)
+    // Gather all vertices in model space.
+    const pts = [], v = new V3()
+    scene.traverse(o => {
+      if (!o.isMesh) return
+      const p = o.geometry.attributes.position, step = max(1, floor(p.count / 6000))
+      for (let i = 0; i < p.count; i += step) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); pts.push(v.x, v.y, v.z) }
+    })
+    const box = new T.Box3(); for (let i = 0; i < pts.length; i += 3) box.expandByPoint(v.set(pts[i], pts[i + 1], pts[i + 2]))
+    const size = box.getSize(new V3()), ctr = box.getCenter(new V3())
+    // Length axis -> z. Tail is where the tallest points (fins) are -> +z.
+    const lenAxis = size.x > size.z ? 'x' : 'z', L = size[lenAxis]
+    let tailSum = 0, n = 0
+    for (let i = 0; i < pts.length; i += 3) if (pts[i + 1] > box.max.y - size.y * .2) { tailSum += (lenAxis === 'x' ? pts[i] : pts[i + 2]) - ctr[lenAxis]; n++ }
+    const tailSign = n ? sign(tailSum) || 1 : 1
+    let yaw = lenAxis === 'z' ? (tailSign > 0 ? 0 : PI) : (tailSign > 0 ? -PI / 2 : PI / 2)
+    const k = spec.length / L
+    const q = new T.Quaternion().setFromAxisAngle(UP, yaw)
+    // Transform points to find the fuselage axis height at mid-length.
+    let lo = 1e9, hi = -1e9, minZ = 1e9
+    const tp = []
+    for (let i = 0; i < pts.length; i += 3) { v.set(pts[i] - ctr.x, pts[i + 1] - ctr.y, pts[i + 2] - ctr.z).applyQuaternion(q).multiplyScalar(k); tp.push(v.x, v.y, v.z); minZ = min(minZ, v.z) }
+    const midZ = minZ + spec.length * .42
+    for (let i = 0; i < tp.length; i += 3) if (abs(tp[i + 2] - midZ) < spec.length * .04 && abs(tp[i]) < spec.length * .04) { lo = min(lo, tp[i + 1]); hi = max(hi, tp[i + 1]) }
+    const yAxis = lo < hi ? (lo + hi) / 2 : 0
+    const holder = new T.Group(), inner = new T.Group()
+    inner.add(scene); inner.position.set(-ctr.x, -ctr.y, -ctr.z)
+    const orient = new T.Group(); orient.quaternion.copy(q); orient.scale.setScalar(k); orient.add(inner)
+    holder.add(orient)
+    holder.position.set(0, -yAxis, -minZ - spec.cgS)
+    const env = environment(), gear = [], glass = []
+    scene.traverse(o => {
+      const nm = (o.name || '') + ' ' + ((o.material && o.material.name) || '')
+      if (STORE_RE.test(o.name || '')) o.visible = false
+      else if (GEAR_RE.test(nm)) gear.push(o)
+      else if (o.isMesh && GLASS_RE.test(nm)) glass.push(o)
+      if (o.isMesh) {
+        o.castShadow = o.receiveShadow = true
+        o.geometry.userData.shared = true
+        for (const m of [].concat(o.material)) { m.userData.shared = true; if (m.isMeshStandardMaterial) { m.envMap = env; m.envMapIntensity = .8 } }
+      }
+    })
+    holder.userData = { gearNames: gear.map(o => o.name), glassNames: glass.map(o => o.name) }
+    return holder
+  }
+  function attachGLB(group, spec, parts) {
+    const src = glbCache[spec.id]
+    if (!src) return false
+    const m = src.clone(true)
+    const gear = [], glass = []
+    m.traverse(o => { if (src.userData.gearNames.includes(o.name) && o.name) gear.push(o); if (src.userData.glassNames.includes(o.name) && o.name) glass.push(o) })
+    group.add(m)
+    parts.glbGear = gear
+    return { root: m, glass }
+  }
+
+  // Build a complete aircraft. Returns a Group with userData describing moving parts.
+  function build(spec, opts = {}) {
+    const z0 = spec.cgS
+    const group = new T.Group(), b = new Builder(), dark = '#26292e', metal = '#73767b', radome = spec.paint[0]
+    const env = environment()
+    const painted = new T.MeshStandardMaterial({ map: skin(spec), normalMap: panelNormalMap(), normalScale: new T.Vector2(.45, .45), vertexColors: true, metalness: spec.stealth ? .12 : .18, roughness: spec.stealth ? .66 : .56, envMap: env, envMapIntensity: .7, side: T.DoubleSide })
+    const parts = { stabs: [], canards: [], fins: [], finMeshes: [], wingMeshes: [], gear: [], wings: [], stores: [], nozzles: [] }
+
+    fuselage(b, spec, z0, '#ffffff')
+    for (const d of spec.ducts || []) duct(b, d, z0, '#ffffff', dark)
+    for (const c of spec.cones || []) {
+      const [x, y, s, r, len] = c, sides = x ? [-1, 1] : [1]
+      for (const sd of sides) b.addGeometry(new T.ConeGeometry(r, len, 18), '#3b3f45', false, new T.Matrix4().makeRotationX(-PI / 2).setPosition(x * sd, y, s - z0 + len / 2 - .05))
+    }
+    addSurface(b, spec.lex, z0, '#ffffff')
+    addSurface(b, spec.glove, z0, '#ffffff')
+    ventral(b, spec.ventral, z0, '#ffffff')
+    const finGroup = new T.Group(); group.add(finGroup)
+    for (const f of spec.fins || []) fin(b, f, z0, '#ffffff', finGroup, painted)
+    parts.finMeshes.push(...finGroup.children)
+    parts.nozzles = (spec.nozzles || []).flatMap(n => nozzle(b, n, z0, metal, dark))
+    if (spec.probe) {
+      const [x, y, s0, s1] = spec.probe
+      b.addGeometry(new T.CylinderGeometry(.045, .06, s1 - s0, 8), metal, false, new T.Matrix4().makeRotationX(PI / 2).setPosition(x, y, (s0 + s1) / 2 - z0))
+    }
+    // Pitot / nose boom on a few types.
+    if (spec.id === 'mig21' || spec.id === 'f16c') {
+      const nose = spec.body[0][0] - z0
+      b.addGeometry(new T.CylinderGeometry(.025, .04, 1.1, 6), metal, false, new T.Matrix4().makeRotationX(PI / 2).setPosition(0, spec.id === 'mig21' ? -.35 : 0, nose - .5))
+    }
+
+    // Wings: fixed, or pivoting (F-14).
+    if (spec.wing.pivot) {
+      const [px, ps] = spec.wing.pivot
+      for (const side of [-1, 1]) {
+        const local = { sec: spec.wing.sec.map(([x, le, c, y]) => [x - px, le - ps, c, y]), t: spec.wing.t }
+        const { pos, idx } = surface(local.sec, local.t, 0, false)
+        if (side < 0) { for (let i = 0; i < pos.length; i += 3) pos[i] = -pos[i]; for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t } }
+        const wb = new Builder(); wb.add(pos, idx, '#ffffff')
+        const pivot = new T.Group(); pivot.position.set(px * side, 0, ps - z0)
+        const mesh = new T.Mesh(wb.geometry(), painted); pivot.add(mesh); group.add(pivot)
+        pivot.userData.side = side; parts.wings.push(pivot)
+      }
+    } else for (const s of [-1, 1]) { const m = movingSurface(spec.wing, z0, s, painted, '#ffffff'); group.add(m); parts.wingMeshes.push(m) }
+
+    // Canopy glass and frame.
+    const cp = spec.canopy, topAt = s => { // fuselage top height at station s
+      const st = spec.body; for (let i = 0; i < st.length - 1; i++) if (s <= st[i + 1][0]) return lerp(st[i][2], st[i + 1][2], (s - st[i][0]) / (st[i + 1][0] - st[i][0])); return st.at(-1)[2]
+    }
+    // Profile: steep windscreen, bubble crown, long aft fairing blending into the spine.
+    const peak = cp.seats === 2 ? .45 : .34
+    const prof = t => t < peak ? pow(sin(t / peak * PI / 2), .62) : pow(cos((t - peak) / (1 - peak) * PI / 2), .8)
+    const baseAt = s => topAt(s) - .06
+    const NS = 22, CR = 24, cpos = [], cidx = [], frameAt = []
+    for (let i = 0; i <= NS; i++) {
+      const t = i / NS, sS = cp.s + t * cp.len, p = prof(t), wf = .35 + .65 * pow(p, .45)
+      for (let k = 0; k <= CR; k++) {
+        const a = k / CR * PI, c = cos(a), sn = sin(a)
+        cpos.push(cp.w * wf * sign(c) * pow(abs(c), 2 / 2.4), baseAt(sS) + cp.h * p * pow(sn, 2 / 2.4), sS - z0)
+      }
+    }
+    for (let i = 0; i < NS; i++) for (let k = 0; k < CR; k++) { const a = i * (CR + 1) + k, bb = a + 1, c = a + CR + 1, d = c + 1; cidx.push(a, c, bb, bb, c, d) }
+    const cg = new T.BufferGeometry(); cg.setAttribute('position', new T.Float32BufferAttribute(cpos, 3)); cg.setIndex(cidx); cg.computeVertexNormals()
+    const tint = ['f16c', 'f22', 'f35', 'j20', 'su57'].includes(spec.id) ? '#5a4a22' : '#1a2632'
+    const glass = new T.Mesh(cg, new T.MeshStandardMaterial({ color: tint, metalness: .95, roughness: .06, envMap: env, envMapIntensity: 1.6, transparent: true, opacity: .62, side: T.DoubleSide, depthWrite: false }))
+    glass.renderOrder = 3; group.add(glass)
+    const cy = baseAt(cp.s + cp.len * .45)
+    // Seats, pilots (helmet + visor) and canopy frames.
+    const heads = []
+    for (let k = 0; k < cp.seats; k++) {
+      const t = cp.seats === 1 ? .42 : .3 + k * .36, hz = cp.s + cp.len * t, by = baseAt(hz), hh = cp.h * prof(t)
+      heads.push({ z: hz - z0, y: by + hh * .58 })
+      b.addGeometry(new T.SphereGeometry(.15, 14, 10), '#3b3f36', false, new T.Matrix4().makeTranslation(0, by + hh * .58, hz - z0))
+      b.addGeometry(new T.SphereGeometry(.12, 12, 8, -PI * .45, PI * .9, PI * .32, PI * .28), '#1a1612', false, new T.Matrix4().makeTranslation(0, by + hh * .58 + .02, hz - z0 - .04))
+      b.addGeometry(new T.BoxGeometry(.4, .7, .28), '#25282c', false, new T.Matrix4().makeTranslation(0, by + hh * .32, hz - z0 + .3))
+      b.addGeometry(new T.BoxGeometry(.3, .32, .3), '#363b33', false, new T.Matrix4().makeTranslation(0, by + hh * .25, hz - z0 + .02))
+    }
+    const frames = cp.seats === 2 ? [.16, .55, .97] : spec.id === 'f16c' ? [.64] : [.15, .66]
+    for (const t of frames) {
+      const sS = cp.s + t * cp.len, p = prof(t), wf = .35 + .65 * pow(p, .45), fp = []
+      for (let k = 0; k <= CR; k++) { const a = k / CR * PI, c = cos(a), sn = sin(a); fp.push(new V3(cp.w * wf * sign(c) * pow(abs(c), 2 / 2.4) * 1.03, baseAt(sS) + cp.h * p * pow(sn, 2 / 2.4) * 1.03, sS - z0)) }
+      const tube = new T.TubeGeometry(new T.CatmullRomCurve3(fp), 24, .028, 5, false)
+      b.addGeometry(tube, '#2c3036', false)
+    }
+    // Dorsal spine behind the canopy (blends into the fuselage).
+    if (spec.spine) {
+      const [s0, s1, w, h] = spec.spine
+      const sp = []
+      for (let i = 0; i <= 6; i++) { const t = i / 6, ss = lerp(s0, s1, t), e = sin(t * PI) ** .5; ring(0, topAt(ss) - .08, w * (.6 + .4 * e), max(.01, h * e + .08), .08, 2.4, 2, ss - z0, sp) }
+      b.add(sp, loftIndices(7), '#ffffff')
+    }
+
+    // Movable tail surfaces.
+    if (spec.htail) for (const s of [-1, 1]) { const m = movingSurface(spec.htail, z0, s, painted, '#ffffff'); m.userData.side = s; group.add(m); parts.stabs.push(m) }
+    if (spec.canard) for (const s of [-1, 1]) { const m = movingSurface(spec.canard, z0, s, painted, '#ffffff'); m.userData.side = s; group.add(m); parts.canards.push(m) }
+
+    // Tail numbers on the fins.
+    if (!opts.simple && spec.fins && spec.fins[0]) {
+      const f = spec.fins[0], tex = tailNumber(opts.number || String(10 + floor(rng() * 89)), spec.stealth ? '#5b6168' : '#2b3036')
+      const h = f.sec.at(-1)[0] * .45, s = lerp(f.sec[0][1], f.sec.at(-1)[1], .45) + f.sec[0][2] * .45 - z0
+      for (const sd of f.x ? [-1, 1] : [1]) for (const face of [-1, 1]) {
+        if (f.x && face !== sd) continue
+        const p = new T.Mesh(new T.PlaneGeometry(1.1, .55), new T.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }))
+        const ox = f.x * sd + sin(f.cant * DEG * sd) * h + face * .07
+        p.position.set(ox, f.y + cos(f.cant * DEG) * h, s); p.rotation.set(0, face * PI / 2, -sd * f.cant * DEG); group.add(p)
+      }
+    }
+
+    // Landing gear (retractable).
+    const gear = spec.gear, gh = gear.h
+    const legMat = new T.MeshStandardMaterial({ color: '#c8ccd0', metalness: .5, roughness: .4 })
+    const tyreMat = new T.MeshStandardMaterial({ color: '#141518', roughness: .9 })
+    const chromeMat = new T.MeshStandardMaterial({ color: '#e8eaec', metalness: 1, roughness: .15, envMap: env })
+    const doorMat = new T.MeshStandardMaterial({ color: spec.paint[0], metalness: .2, roughness: .55 })
+    const addLeg = (x, s, nose) => {
+      const hinge = new T.Group(), z = s - z0, topY = nose ? -.45 : -.35
+      hinge.position.set(x, topY, z)
+      const r = nose ? .32 : .42, len = gh + topY - r
+      const leg = new T.Mesh(new T.CylinderGeometry(.08, .09, len * .62, 10), legMat); leg.position.y = -len * .31; hinge.add(leg)
+      const piston = new T.Mesh(new T.CylinderGeometry(.05, .05, len * .45, 10), chromeMat); piston.position.y = -len * .78; hinge.add(piston)
+      const link = new T.Mesh(new T.BoxGeometry(.03, len * .3, .09), legMat); link.position.set(0, -len * .7, .08); link.rotation.x = .25; hinge.add(link)
+      const door = new T.Mesh(new T.BoxGeometry(nose ? .02 : .5, len * .7, nose ? .5 : .03), doorMat)
+      door.position.set(nose ? .2 : sign(x) * .05, -len * .38, nose ? 0 : -.18); hinge.add(door)
+      for (const off of nose ? [-.12, .12] : [0]) {
+        const wheel = new T.Mesh(new T.CylinderGeometry(r, r, nose ? .16 : .26, 22), tyreMat)
+        wheel.rotation.z = PI / 2; wheel.position.set(off, -len, 0); hinge.add(wheel)
+        const hub = new T.Mesh(new T.CylinderGeometry(r * .55, r * .55, (nose ? .16 : .26) + .02, 16), legMat)
+        hub.rotation.z = PI / 2; hub.position.set(off, -len, 0); hinge.add(hub)
+      }
+      hinge.userData = { nose, side: sign(x), wheelY: topY - len - r }
+      group.add(hinge); parts.gear.push(hinge)
+    }
+    addLeg(0, gear.nose, true)
+    addLeg(-gear.main[0], gear.main[1], false); addLeg(gear.main[0], gear.main[1], false)
+
+    // Wingtip navigation lights.
+    const tip = wingStation(spec.wing.pivot ? { sec: spec.wing.sec } : spec.wing, 1)
+    for (const s of [-1, 1]) {
+      const l = new T.Mesh(new T.SphereGeometry(.07, 6, 5), new T.MeshBasicMaterial({ color: s > 0 ? '#3dff8a' : '#ff3322' }))
+      if (spec.wing.pivot) { l.position.set(s * (tip.x - spec.wing.pivot[0]), tip.y, tip.le + tip.c * .5 - spec.wing.pivot[1]); parts.wings[s > 0 ? 1 : 0].add(l) }
+      else { l.position.set(s * (tip.x + .03), tip.y, tip.le + tip.c * .5 - z0); group.add(l) }
+    }
+
+    // External stores (missiles) on rails/pylons.
+    if (!spec.stealth && !opts.simple) {
+      const slots = []
+      if (spec.tipRail) slots.push({ f: 1, tip: true })
+      for (const f of (spec.pylons || []).slice().sort((a, c) => c - a)) slots.push({ f })
+      for (const bp of spec.bodyPylons || []) slots.push({ body: bp })
+      // Outer stations carry IR missiles, inner/body stations radar missiles.
+      let irPairs = Math.ceil(spec.ir / 2), rdrPairs = Math.ceil(spec.rdr / 2)
+      for (const o of slots) {
+        let kind = null
+        if (irPairs > 0 && (o.tip || !o.body || rdrPairs === 0)) { kind = 'ir'; irPairs-- }
+        else if (rdrPairs > 0 && !o.tip) { kind = 'rdr'; rdrPairs-- }
+        if (!kind) continue
+        for (const s of [-1, 1]) {
+          const m = new T.Mesh(missileGeometry(kind), missileMaterial)
+          if (o.body) m.position.set(s * o.body[0], -spec.body[4][3] - .25, o.body[1] - z0)
+          else {
+            const st = wingStation(spec.wing, o.f)
+            m.position.set(s * (st.x + (o.tip ? .12 : 0)), st.y - (o.tip ? 0 : .32), st.le + st.c * .55 - z0)
+            if (!o.tip) b.addGeometry(new T.BoxGeometry(.08, .26, min(1.6, st.c * .5)), '#ffffff', true, new T.Matrix4().makeTranslation(s * st.x, st.y - .14, st.le + st.c * .5 - z0))
+          }
+          m.userData.kind = kind; m.userData.side = s; group.add(m); parts.stores.push(m)
+        }
+      }
+    }
+
+    // Merge everything static into one draw call.
+    const g = b.geometry()
+    const colorsPainted = new T.Mesh(g, painted)
+    colorsPainted.castShadow = true; colorsPainted.receiveShadow = true
+    group.add(colorsPainted)
+    group.traverse(o => { if (o.isMesh) { o.castShadow = true } })
+    group.userData = { spec, parts, gearHeight: gh, painted, eye: new V3(0, heads[0].y + .08, heads[0].z - .06), glass }
+    const glb = !opts.procedural && attachGLB(group, spec, parts)
+    if (glb) {
+      // Real model replaces the procedural airframe; keep procedural gear only if the model has none.
+      colorsPainted.visible = false; glass.visible = false
+      for (const o of [...parts.wingMeshes, ...parts.stabs, ...parts.canards, ...parts.finMeshes, ...parts.wings]) o.visible = false
+      group.children.forEach(o => { if (o.isMesh && o.material && o.material.isMeshBasicMaterial && o.material.map) o.visible = false })   // tail numbers
+      if (parts.glbGear.length) { for (const h of parts.gear) h.userData.hidden = true }
+      const all = [glass, ...glb.glass]
+      group.userData.glass = { set visible(v) { for (const o of all) o.visible = v && o !== glass }, get visible() { return true } }
+      group.userData.glb = glb.root
+      // Cockpit view: the camera sits inside the real model, so show the procedural airframe instead.
+      group.userData.setCockpit = on => {
+        glb.root.visible = !on; colorsPainted.visible = on
+        for (const o of [...parts.wingMeshes, ...parts.stabs, ...parts.canards, ...parts.finMeshes, ...parts.wings]) o.visible = on
+      }
+    }
+    return group
+  }
+
+  // Animate control surfaces, gear and wing sweep.
+  function animate(model, c) {
+    const { parts, gearHeight } = model.userData
+    for (const m of parts.stabs) m.rotation.x = clamp(-c.pitch * .35 - m.userData.side * c.roll * .14, -.45, .45)
+    for (const m of parts.canards) m.rotation.x = clamp(c.pitch * .3 - (c.aoa || 0) * .8, -.5, .5)
+    for (const m of parts.fins) m.rotation.y = 0
+    for (const h of parts.gear) {
+      const k = 1 - c.gear
+      if (h.userData.nose) h.rotation.x = -k * 1.65
+      else h.rotation.z = -h.userData.side * k * 1.55
+      h.visible = c.gear > .02 && !h.userData.hidden
+    }
+    if (parts.glbGear) for (const o of parts.glbGear) o.visible = c.gear > .5
+    for (const w of parts.wings) w.rotation.y = -w.userData.side * (c.sweep || 0)
+  }
+
+  return { build, animate, ensure, ready, hasModel, missileGeometry, missileMaterial, environment, setRenderer, Builder }
+})()

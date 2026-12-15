@@ -1,0 +1,288 @@
+// Particles (smoke, fire, sparks, vapour), afterburner flames, tracers, explosions and debris.
+'use strict'
+const Effects = (() => {
+  let scene, smoke, fire, tracers, flash, debris = [], wrecks = [], flames = [], projScale = 600, quality = 2
+
+  function sprite(soft) {
+    return canvasTexture(64, 64, (g) => {
+      const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32)
+      if (soft) { gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.45, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)') }
+      else { gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.25, 'rgba(255,255,255,.8)'); gr.addColorStop(1, 'rgba(255,255,255,0)') }
+      g.fillStyle = gr; g.fillRect(0, 0, 64, 64)
+      if (soft) for (let i = 0; i < 200; i++) { g.fillStyle = 'rgba(0,0,0,.05)'; g.beginPath(); g.arc(16 + Math.random() * 32, 16 + Math.random() * 32, 2 + Math.random() * 6, 0, TAU); g.fill() }
+    }, false)
+  }
+
+  class Particles {
+    constructor(cap, additive, tex) {
+      this.cap = cap; this.n = 0; this.head = 0
+      this.p = new Float32Array(cap * 3); this.v = new Float32Array(cap * 3); this.c = new Float32Array(cap * 4)
+      this.s = new Float32Array(cap); this.life = new Float32Array(cap); this.max = new Float32Array(cap)
+      this.grow = new Float32Array(cap); this.c0 = new Float32Array(cap * 4); this.c1 = new Float32Array(cap * 4); this.drag = new Float32Array(cap); this.buoy = new Float32Array(cap)
+      const g = new T.BufferGeometry()
+      g.setAttribute('position', new T.BufferAttribute(this.p, 3).setUsage(T.DynamicDrawUsage))
+      g.setAttribute('color', new T.BufferAttribute(this.c, 4).setUsage(T.DynamicDrawUsage))
+      g.setAttribute('size', new T.BufferAttribute(this.s, 1).setUsage(T.DynamicDrawUsage))
+      this.mat = new T.ShaderMaterial({
+        transparent: true, depthWrite: false, blending: additive ? T.AdditiveBlending : T.NormalBlending, fog: true,
+        uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { map: { value: tex }, scale: { value: 600 } }]),
+        vertexShader: `attribute float size; attribute vec4 color; varying vec4 vC; uniform float scale;
+          #include <fog_pars_vertex>
+          void main(){ vC=color; vec4 mvPosition=modelViewMatrix*vec4(position,1.); gl_PointSize=min(900.,size*scale/max(.1,-mvPosition.z)); gl_Position=projectionMatrix*mvPosition;
+          #include <fog_vertex>
+          }`,
+        fragmentShader: `uniform sampler2D map; varying vec4 vC;
+          #include <fog_pars_fragment>
+          void main(){ vec4 t=texture2D(map,gl_PointCoord); gl_FragColor=vec4(vC.rgb,vC.a*t.a); if(gl_FragColor.a<.004)discard;
+          #include <fog_fragment>
+          }`
+      })
+      this.points = new T.Points(g, this.mat); this.points.frustumCulled = false; this.points.renderOrder = additive ? 7 : 6
+      this.g = g
+    }
+    emit(pos, vel, life, size, grow, c0, c1, drag = .5, buoy = 0) {
+      const i = this.head; this.head = (this.head + 1) % this.cap; this.n = min(this.cap, this.n + 1)
+      this.p[i * 3] = pos.x; this.p[i * 3 + 1] = pos.y; this.p[i * 3 + 2] = pos.z
+      this.v[i * 3] = vel.x; this.v[i * 3 + 1] = vel.y; this.v[i * 3 + 2] = vel.z
+      this.life[i] = 0; this.max[i] = life; this.s[i] = size; this.grow[i] = grow; this.drag[i] = drag; this.buoy[i] = buoy
+      this.c0.set(c0, i * 4); this.c1.set(c1, i * 4)
+    }
+    update(dt) {
+      for (let i = 0; i < this.cap; i++) {
+        if (this.max[i] <= 0) continue
+        const l = (this.life[i] += dt), t = l / this.max[i]
+        if (t >= 1) { this.max[i] = 0; this.c[i * 4 + 3] = 0; this.s[i] = 0; continue }
+        const d = exp(-this.drag[i] * dt)
+        this.v[i * 3] *= d; this.v[i * 3 + 1] = this.v[i * 3 + 1] * d + this.buoy[i] * dt; this.v[i * 3 + 2] *= d
+        this.p[i * 3] += this.v[i * 3] * dt; this.p[i * 3 + 1] += this.v[i * 3 + 1] * dt; this.p[i * 3 + 2] += this.v[i * 3 + 2] * dt
+        this.s[i] += this.grow[i] * dt
+        for (let k = 0; k < 4; k++) this.c[i * 4 + k] = lerp(this.c0[i * 4 + k], this.c1[i * 4 + k], t)
+        this.c[i * 4 + 3] *= t < .1 ? t / .1 : 1
+      }
+      for (const n of ['position', 'color', 'size']) this.g.attributes[n].needsUpdate = true
+    }
+    clear() { this.max.fill(0); this.c.fill(0); this.s.fill(0) }
+  }
+
+  // ---- Exhaust plume -------------------------------------------------------------------------
+  // Unit-length lathe (radius 1 at the nozzle, z from 0 to 1 aft) shared by every layer.
+  const plumeGeo = (() => {
+    const prof = [[.84, 0], [.92, .05], [.9, .16], [.8, .32], [.64, .5], [.44, .68], [.25, .84], [.09, .96], [.01, 1]]
+    return new T.LatheGeometry(prof.map(([r, z]) => new T.Vector2(r, z)), 28).rotateX(PI / 2)
+  })()
+  const plumeShader = {
+    vertexShader: `varying float vZ; varying vec3 vN, vV;
+      void main(){ vZ=position.z; vec4 mv=modelViewMatrix*vec4(position,1.); vN=normalize(normalMatrix*normal); vV=normalize(-mv.xyz); gl_Position=projectionMatrix*mv; }`,
+    fragmentShader: `uniform vec3 colA,colB; uniform float alpha,diamonds,nD,time,seed,fade;
+      varying float vZ; varying vec3 vN, vV;
+      void main(){
+        float z=vZ;
+        float rim=abs(dot(normalize(vN),normalize(vV)));
+        float soft=pow(rim,1.6);                       // soft silhouette: no hard tube edge
+        float along=smoothstep(0.,.05,z)*pow(1.-z,fade);
+        float t=time*1.7+seed;
+        float flick=.82+.1*sin(t*41.+z*27.)+.08*sin(t*67.-z*49.);
+        float dia=1.+diamonds*pow(.5+.5*cos(z*nD*6.2832),14.)*(1.-z*.9);
+        vec3 col=mix(colA,colB,smoothstep(0.,1.,z));
+        float a=alpha*soft*along*flick*dia;
+        gl_FragColor=vec4(col*a,a);
+      }`
+  }
+  const plumeLayer = (colA, colB, alpha, diamonds, fade, additive = true) => new T.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: additive ? T.AdditiveBlending : T.NormalBlending, premultipliedAlpha: true, fog: false,
+    uniforms: { colA: { value: new T.Color(colA) }, colB: { value: new T.Color(colB) }, alpha: { value: alpha }, diamonds: { value: diamonds }, nD: { value: 5 }, time: { value: 0 }, seed: { value: Math.random() * 100 }, fade: { value: fade } },
+    vertexShader: plumeShader.vertexShader, fragmentShader: plumeShader.fragmentShader
+  })
+  const glowTex = (() => canvasTexture(64, 64, g => {
+    const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32)
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.2, 'rgba(255,255,255,.55)'); gr.addColorStop(.5, 'rgba(255,255,255,.12)'); gr.addColorStop(1, 'rgba(255,255,255,0)')
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64)
+  }, false))()
+
+  function attachFlames(model) {
+    const out = []
+    for (const n of model.userData.parts.nozzles) {
+      const grp = new T.Group(); grp.position.set(n.x, n.y, n.z - .05)
+      if (n.flat) grp.scale.set(1.3, .55, 1)
+      // Layers: outer envelope, main body, hot core.
+      const layers = [
+        { m: new T.Mesh(plumeGeo, plumeLayer('#ffa64a', '#ff5a1a', .35, .2, 1.4, false)), r: 1.0, l: 1.0 },
+        { m: new T.Mesh(plumeGeo, plumeLayer('#ffd27a', '#ff8a2a', .55, 1.4, 1.1)), r: .8, l: .8 },
+        { m: new T.Mesh(plumeGeo, plumeLayer('#bfd8ff', '#ffc890', .9, 2.2, 1.0)), r: .52, l: .42 }
+      ]
+      for (const L of layers) { L.m.renderOrder = 8; L.m.frustumCulled = false; grp.add(L.m) }
+      // Hot nozzle interior and a camera-facing glow.
+      const disc = new T.Mesh(new T.CircleGeometry(n.r * .95, 24), new T.MeshBasicMaterial({ color: '#ff6a1a', transparent: true, opacity: 0, blending: T.AdditiveBlending, depthWrite: false, toneMapped: false }))
+      disc.position.set(n.x, n.y, n.z - .28); if (n.flat) disc.scale.set(1.3, .55, 1)
+      const glow = new T.Sprite(new T.SpriteMaterial({ map: glowTex, color: '#ffb066', transparent: true, opacity: 0, blending: T.AdditiveBlending, depthWrite: false, fog: false }))
+      glow.position.set(n.x, n.y, n.z + n.r * 1.2); glow.renderOrder = 9
+      model.add(grp, disc, glow)
+      out.push({ grp, layers, disc, glow, r: n.r })
+    }
+    model.userData.flames = out
+    flames.push(model)
+  }
+
+  // a.ab: afterburner level 0..1 (staged by the engine model), a.rpm: spool.
+  function updateFlames(model, a, t) {
+    const tod = World.state.tod, night = tod ? tod.night : 0
+    const day = 1 - night * .75
+    const sigma = atmosphere(a.pos.y).sigma
+    const mil = clamp((a.rpm - .9) / .1, 0, 1), ab = a.ab
+    for (const f of model.userData.flames || []) {
+      // Plume length (in nozzle radii): grows with afterburner stage and with altitude (under-expanded jet).
+      const altK = 1 + (1 - sigma) * .7, wide = 1 + (1 - sigma) * .35
+      const L = f.r * (ab > .02 ? (5 + 9 * ab) * altK : 2.2) * (1 + (Math.random() - .5) * .06)
+      const R = f.r * (ab > .02 ? wide : .8)
+      const vis = ab > .02 ? (.35 + .65 * ab) * (night ? 1.25 : .9) : mil * .12 * (night ? 1 : .25)
+      f.grp.visible = vis > .01
+      for (let i = 0; i < f.layers.length; i++) {
+        const Ly = f.layers[i], u = Ly.m.material.uniforms
+        Ly.m.scale.set(R * Ly.r, R * Ly.r, L * Ly.l)
+        u.time.value = t
+        u.nD.value = L * Ly.l / (f.r * 2.1)            // diamond spacing ~1 nozzle diameter
+        u.diamonds.value = [.2, 1.4, 2.2][i] * smooth(.3, 1, ab) * (.4 + .6 * sigma)
+        u.alpha.value = [.55, 1.0, 1.4][i] * vis * (i === 2 ? smooth(.1, .6, ab) : 1)
+      }
+      f.disc.material.opacity = clamp(.25 * mil + .9 * ab, 0, 1) * (night ? 1 : .8)
+      f.disc.material.color.setRGB(1, .35 + .45 * ab, .1 + .5 * ab)
+      const gs = f.r * (2 + 5 * ab) * (night ? 1.6 : 1)
+      f.glow.scale.set(gs, gs, 1)
+      f.glow.material.opacity = (ab * .55 + mil * .05) * (night ? 1 : .5)
+    }
+  }
+
+  function init(sc, q) {
+    if (smoke) return
+    scene = sc; quality = q
+    const soft = sprite(true), hot = sprite(false)
+    smoke = new Particles([1500, 3000, 4500, 6000][q], false, soft)
+    fire = new Particles([800, 1500, 2200, 3000][q], true, hot)
+    scene.add(smoke.points, fire.points)
+    const tg = new T.BufferGeometry(), tp = new Float32Array(600 * 6)
+    tg.setAttribute('position', new T.BufferAttribute(tp, 3).setUsage(T.DynamicDrawUsage))
+    tracers = new T.LineSegments(tg, new T.LineBasicMaterial({ color: '#ffd27a', transparent: true, blending: T.AdditiveBlending, depthWrite: false, fog: false }))
+    tracers.frustumCulled = false; tracers.userData = { list: [], buf: tp }
+    scene.add(tracers)
+    flash = new T.PointLight('#ffaa55', 0, 900, 1.6); scene.add(flash)
+  }
+  function resize(h, fov) { projScale = h / (2 * tan(fov * DEG / 2)); if (smoke) { smoke.mat.uniforms.scale.value = projScale; fire.mat.uniforms.scale.value = projScale } }
+
+  const tmpV = new V3(), tmpP = new V3()
+  const C = {
+    smokeDark: [.13, .12, .12, .75], smokeDarkEnd: [.35, .34, .33, 0], smokeGrey: [.55, .55, .56, .55], smokeGreyEnd: [.7, .7, .72, 0],
+    white: [.95, .96, 1, .5], whiteEnd: [1, 1, 1, 0], fire: [1, .75, .35, 1], fireEnd: [.6, .12, .03, 0], spark: [1, .9, .55, 1], sparkEnd: [1, .4, .1, 0],
+    flare: [1, .95, .8, 1], flareEnd: [1, .6, .3, 0], water: [.9, .95, 1, .8], waterEnd: [.9, .95, 1, 0], dust: [.55, .5, .42, .6], dustEnd: [.6, .55, .5, 0]
+  }
+
+  function explosion(pos, vel, size = 1, ground = false) {
+    const k = size
+    for (let i = 0; i < 46 * k; i++) {
+      tmpV.set(rand(-1, 1), rand(-.6, 1), rand(-1, 1)).normalize().multiplyScalar(rand(8, 45) * k).addScaledVector(vel, .35)
+      fire.emit(pos, tmpV, rand(.5, 1.4), rand(6, 14) * k, rand(10, 24) * k, C.fire, C.fireEnd, 2.2, 4)
+    }
+    for (let i = 0; i < 40 * k; i++) {
+      tmpV.set(rand(-1, 1), rand(-.2, 1), rand(-1, 1)).normalize().multiplyScalar(rand(4, 22) * k).addScaledVector(vel, .25)
+      smoke.emit(pos, tmpV, rand(3, 7), rand(8, 14) * k, rand(5, 11) * k, C.smokeDark, C.smokeDarkEnd, 1, 2.5)
+    }
+    for (let i = 0; i < 60; i++) {
+      tmpV.set(rand(-1, 1), rand(-.3, 1), rand(-1, 1)).normalize().multiplyScalar(rand(40, 120)).addScaledVector(vel, .5)
+      fire.emit(pos, tmpV, rand(.6, 1.8), rand(.6, 1.3), 0, C.spark, C.sparkEnd, .6, -9.8)
+    }
+    if (ground) for (let i = 0; i < 30 * k; i++) { tmpV.set(rand(-1, 1), rand(.2, 1.2), rand(-1, 1)).multiplyScalar(rand(10, 30)); smoke.emit(pos, tmpV, rand(3, 6), 10, 9, C.dust, C.dustEnd, 1.2, 1) }
+    flash.position.copy(pos); flash.intensity = 4e5 * k; flash.userData.t = 0
+  }
+  function splash(pos) { for (let i = 0; i < 80; i++) { tmpV.set(rand(-1, 1) * 8, rand(15, 45), rand(-1, 1) * 8); smoke.emit(pos, tmpV, rand(1.5, 3.5), 4, 6, C.water, C.waterEnd, .8, -9.8) } }
+  function sparks(pos, vel, n = 10) { for (let i = 0; i < n; i++) { tmpV.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(30).addScaledVector(vel, .8); fire.emit(pos, tmpV, rand(.2, .6), .5, 0, C.spark, C.sparkEnd, 1, -9.8) } }
+  function puff(pos, vel, kind, size = 1) {
+    if (kind === 'missile') smoke.emit(pos, vel, rand(2.5, 4.5), 1.4 * size, 3.5, [.85, .85, .86, .65], [.9, .9, .92, 0], .6, .3)
+    else if (kind === 'missileFire') fire.emit(pos, vel, .12, 1.6 * size, -4, [1, .8, .5, 1], [1, .4, .1, 0], 0, 0)
+    else if (kind === 'damage') smoke.emit(pos, vel, rand(2, 4), 2 * size, 4, C.smokeDark, C.smokeDarkEnd, .4, 1)
+    else if (kind === 'fire') fire.emit(pos, vel, rand(.3, .7), 2.2 * size, 1, C.fire, C.fireEnd, .3, 2)
+    else if (kind === 'contrail') smoke.emit(pos, vel, rand(5, 9), 1.2 * size, 1.6, [1, 1, 1, .35], [1, 1, 1, 0], .05, 0)
+    else if (kind === 'vortex') smoke.emit(pos, vel, rand(.4, .9), .35 * size, .6, [1, 1, 1, .45], [1, 1, 1, 0], .2, 0)
+    else if (kind === 'vapor') smoke.emit(pos, vel, rand(.15, .35), 1.6 * size, 5, [1, 1, 1, .25], [1, 1, 1, 0], .5, 0)
+    else if (kind === 'flare') fire.emit(pos, vel, .25, 2.5 * size, -2, C.flare, C.flareEnd, 0, 0)
+    else if (kind === 'flareSmoke') smoke.emit(pos, vel, rand(1.5, 3), .8, 2.5, [.9, .9, .9, .5], [.9, .9, .9, 0], .3, 0)
+    else if (kind === 'dust') smoke.emit(pos, vel, rand(1, 2), 2 * size, 4, C.dust, C.dustEnd, 1.5, .5)
+    else if (kind === 'tyre') smoke.emit(pos, vel, rand(.8, 1.6), 1.2, 3, [.8, .8, .8, .5], [.85, .85, .85, 0], 1.5, .2)
+  }
+
+  // Gun rounds: tracers with ballistic drop; returns ids for hit tests.
+  function tracer(pos, vel, owner) { tracers.userData.list.push({ p: pos.clone(), v: vel.clone(), t: 0, owner }) }
+
+  // Breakaway debris from a destroyed aircraft model.
+  function breakUp(model, vel, burning = true) {
+    const parts = []
+    model.updateMatrixWorld(true)
+    const detach = (obj, spin) => {
+      const wpos = new V3(), wq = new Q4(), ws = new V3()
+      obj.matrixWorld.decompose(wpos, wq, ws)
+      obj.removeFromParent(); scene.add(obj)
+      obj.position.copy(wpos); obj.quaternion.copy(wq); obj.scale.copy(ws)
+      parts.push({ obj, v: vel.clone().add(new V3(rand(-1, 1), rand(-.2, 1), rand(-1, 1)).multiplyScalar(spin)), w: new V3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(rand(2, 7)), t: 0, burning: burning && Math.random() < .6, rest: false })
+    }
+    const P = model.userData.parts
+    for (const m of [...P.wingMeshes, ...P.stabs, ...P.canards, ...P.finMeshes, ...P.wings]) if (m.parent) detach(m, 18)
+    for (const m of P.stores) if (m.parent) detach(m, 10)
+    detach(model, 4)
+    parts.at(-1).burning = true; parts.at(-1).main = true
+    debris.push(...parts)
+  }
+
+  function wreck(pos) {
+    wrecks.push({ pos: pos.clone(), t: 0 })
+    const scorch = new T.Mesh(new T.CircleGeometry(14, 20), new T.MeshBasicMaterial({ color: '#141210', transparent: true, opacity: .75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }))
+    scorch.rotation.x = -PI / 2; scorch.position.set(pos.x, World.surfaceAt(pos.x, pos.z) + .3, pos.z); scene.add(scorch)
+    wrecks.at(-1).scorch = scorch
+  }
+
+  function update(dt, camPos, hitTest) {
+    smoke.update(dt); fire.update(dt)
+    if (flash.intensity > 0) { flash.userData.t += dt; flash.intensity = max(0, flash.intensity * exp(-dt * 7)); if (flash.intensity < 50) flash.intensity = 0 }
+    // Tracers.
+    const L = tracers.userData.list, buf = tracers.userData.buf
+    let n = 0
+    for (let i = L.length - 1; i >= 0; i--) {
+      const r = L[i]
+      r.t += dt
+      tmpP.copy(r.p)
+      r.v.y -= G0 * dt; r.v.multiplyScalar(1 - .12 * dt)
+      r.p.addScaledVector(r.v, dt)
+      let dead = r.t > 3 || r.p.y < World.surfaceAt(r.p.x, r.p.z)
+      if (!dead && hitTest && hitTest(tmpP, r.p, r.owner)) dead = true
+      if (dead) { if (r.t <= 3 && !r.hitAir) { const g = World.surfaceAt(r.p.x, r.p.z); if (r.p.y < g + 1) { puff(r.p.setY(g + .5), tmpV.set(0, 4, 0), 'dust', .6) } } L.splice(i, 1); continue }
+      if (n < 600) { const tail = tmpV.copy(r.v).multiplyScalar(-.022); buf.set([r.p.x, r.p.y, r.p.z, r.p.x + tail.x, r.p.y + tail.y, r.p.z + tail.z], n * 6); n++ }
+    }
+    buf.fill(0, n * 6)
+    tracers.geometry.attributes.position.needsUpdate = true
+    tracers.geometry.setDrawRange(0, n * 2)
+    // Debris physics.
+    for (const d of debris) {
+      if (d.rest) { if (d.burning && Math.random() < dt * 8) puff(d.obj.position, tmpV.set(rand(-1, 1), 6, rand(-1, 1)), 'damage', 2.5); continue }
+      d.t += dt
+      d.v.y -= G0 * dt; d.v.multiplyScalar(1 - .25 * dt)
+      d.obj.position.addScaledVector(d.v, dt)
+      const w = d.w.length(); if (w > 0) d.obj.quaternion.multiply(new Q4().setFromAxisAngle(tmpV.copy(d.w).divideScalar(w), w * dt))
+      if (d.burning && Math.random() < dt * 30) { puff(d.obj.position, tmpV.set(0, 2, 0), 'damage', 1.8); puff(d.obj.position, tmpV.set(0, 1, 0), 'fire', 1.2) }
+      const g = World.surfaceAt(d.obj.position.x, d.obj.position.z)
+      if (d.obj.position.y < g + .5) {
+        if (World.isWater(d.obj.position.x, d.obj.position.z)) { splash(d.obj.position); d.obj.visible = false; d.rest = true; d.burning = false; continue }
+        d.obj.position.y = g + .5
+        if (d.v.length() > 15) { if (d.main) { explosion(d.obj.position, tmpV.set(0, 0, 0), 1.3, true); Sound.fx.explosion(d.obj.position.distanceTo(camPos), 1.3); wreck(d.obj.position) } d.v.y = abs(d.v.y) * .25; d.v.multiplyScalar(.35); d.w.multiplyScalar(.4) }
+        else { d.rest = true }
+      }
+    }
+    for (const w of wrecks) { w.t += dt; if (w.t < 90 && Math.random() < dt * 10) { puff(w.pos, tmpV.set(rand(-2, 2), 7, rand(-2, 2)), 'damage', 4); if (w.t < 25 && Math.random() < .5) puff(w.pos, tmpV.set(0, 3, 0), 'fire', 2.5) } }
+  }
+
+  function clear() {
+    smoke && smoke.clear(); fire && fire.clear()
+    if (tracers) tracers.userData.list.length = 0
+    for (const d of debris) { scene.remove(d.obj); disposeTree(d.obj) }
+    for (const w of wrecks) if (w.scorch) { scene.remove(w.scorch); w.scorch.geometry.dispose() }
+    debris = []; wrecks = []; flames = []
+  }
+
+  return { init, resize, update, explosion, splash, sparks, puff, tracer, breakUp, wreck, attachFlames, updateFlames, clear, get tracerList() { return tracers.userData.list } }
+})()
