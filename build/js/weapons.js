@@ -77,6 +77,7 @@ const Weapons = (() => {
       if (st) { st.visible = false; st.getWorldPosition(start) }
       else if (model.userData.parts.bay) { model.updateMatrixWorld(); start = model.userData.parts.bay.clone().applyMatrix4(model.matrixWorld) }
     }
+    if (start.distanceTo(a.pos) > 40) start = a.pos.clone().addScaledVector(down, 1.2)   // model not yet synced
     const mesh = missileMesh(kind); scene.add(mesh)
     const m = {
       id: idSeq++, kind, def, owner: a, target, mesh, pos: start, vel: a.vel.clone().addScaledVector(down, 6),
@@ -200,7 +201,7 @@ const Weapons = (() => {
       const lat = acmd.length()
       const accel = (motor ? def.accel : 0) - def.drag * atm.sigma * speed * speed - lat * .045 - G0 * dir.y
       const newSpeed = max(50, speed + accel * dt)
-      m.vel.addScaledVector(acmd, dt); m.vel.y -= m.lost ? G0 * dt : 0
+      m.vel.addScaledVector(acmd, dt); m.vel.y -= (m.lost || !tp) ? G0 * dt * .9 : 0
       m.vel.setLength(newSpeed)
       m.pos.addScaledVector(m.vel, dt)
       m.mesh.position.copy(m.pos)

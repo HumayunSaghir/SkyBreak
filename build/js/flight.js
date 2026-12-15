@@ -252,8 +252,11 @@ class Aircraft {
 
     // Atmospheric turbulence: Ornstein-Uhlenbeck rotational gusts, strongest low and fast in rough weather.
     if (env.wind && World.state.wx) {
-      const gust = World.state.wx.gust, low = 1 - smooth(300, 2500, this.pos.y - (this.groundHeight(this.pos.x, this.pos.z) || 0)) * .6
-      const sigma = gust * low * clamp(q / 15000, .2, 1.2) * .22 * (env.assisted && !this.ai ? .6 : 1)
+      const agl = this.pos.y - (this.groundHeight(this.pos.x, this.pos.z) || 0)
+      const gust = World.state.wx.gust, low = 1 - smooth(300, 2500, agl) * .6
+      // Calm during the take-off roll and initial climb so the jet lifts off cleanly.
+      const climbOut = this.onGround ? 0 : .25 + .75 * smooth(150, 600, agl)
+      const sigma = gust * low * climbOut * clamp(q / 15000, .1, 1.2) * .14 * (env.assisted && !this.ai ? .5 : 1)
       if (!this.turb) this.turb = new V3()
       const kk = 1 - exp(-dt * 2.2), rn = () => (Math.random() * 2 - 1) * Math.sqrt(3)
       this.turb.x += (-this.turb.x) * kk + rn() * sigma * sqrt(dt) * .9

@@ -204,10 +204,11 @@ const World = (() => {
           col=mix(col,palette[1]*(.7+.6*t4.r*t1.g),forest);
           // Farmland patchwork on flat lowland.
           float flatm=1.-smoothstep(.03,.09,slope);
-          vec2 fp=mat2(.94,-.34,.34,.94)*P.xz; vec2 fsz=vec2(240.,170.); vec2 cell=floor(fp/fsz), fr=fract(fp/fsz);
+          vec2 fp=mat2(.94,-.34,.34,.94)*P.xz+(t3.rg-.5)*520.+(t2.gb-.5)*26.; vec2 fsz=vec2(260.,180.); vec2 cell=floor(fp/fsz), fr=fract(fp/fsz);
           float hs=fract(sin(dot(cell,vec2(12.9898,78.233)))*43758.5453);
           vec3 fc=hs<.3?palette[5]:hs<.6?palette[6]:hs<.85?mix(palette[0],palette[5],.5):palette[7];
-          fc*=.88+.24*fract(hs*13.7);
+          fc*=.9+.18*fract(hs*13.7);
+          fc=mix(fc,col,.3);
           fc*=1.+.07*sin((hs>.5?fr.x*fsz.x:fr.y*fsz.y)*.9)*(1.-smoothstep(150.,700.,dist));
           float edge=min(min(fr.x,1.-fr.x)*fsz.x,min(fr.y,1.-fr.y)*fsz.y);
           float hedge=(1.-smoothstep(2.,6.,edge))*(1.-smoothstep(1200.,4000.,dist));
@@ -299,7 +300,7 @@ const World = (() => {
   function makeWater() {
     const mat = new T.ShaderMaterial({
       fog: true, transparent: false,
-      uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { time: { value: 0 }, sunDir: { value: new V3() }, sunColor: { value: new T.Color() }, deep: { value: new T.Color('#0a3a57') }, shallow: { value: new T.Color('#27b3b8') }, sand: { value: new T.Color('#d8c79a') }, skyCol: { value: new T.Color() }, skyTop: { value: new T.Color() }, detail: { value: detailTex }, night: { value: 0 }, wind: { value: 0 } }]),
+      uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { time: { value: 0 }, sunDir: { value: new V3() }, sunColor: { value: new T.Color() }, deep: { value: new T.Color('#123c52') }, shallow: { value: new T.Color('#2b9aa3') }, sand: { value: new T.Color('#d8c79a') }, skyCol: { value: new T.Color() }, skyTop: { value: new T.Color() }, detail: { value: detailTex }, night: { value: 0 }, wind: { value: 0 } }]),
       vertexShader: `varying vec3 vW;
         #include <fog_pars_vertex>
         void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vec4 mvPosition=viewMatrix*w;gl_Position=projectionMatrix*mvPosition;
@@ -308,38 +309,36 @@ const World = (() => {
       fragmentShader: `uniform float time,night,wind;uniform vec3 sunDir,sunColor,deep,shallow,sand,skyCol,skyTop;uniform sampler2D detail;varying vec3 vW;
         ${glslHeight}
         #include <fog_pars_fragment>
-        vec2 swell(vec2 p){
-          vec2 g=vec2(0.);
-          vec4 D=vec4(.8,.6,-.5,.86), K=vec4(.021,.034,.057,.093), A=vec4(.5,.32,.2,.12), S=vec4(.9,1.15,1.5,1.9);
-          for(int i=0;i<4;i++){ vec2 d=i==0?D.xy:i==1?D.zw:i==2?vec2(.2,-.98):vec2(-.95,-.3); float k=K[i]; g+=d*k*A[i]*cos(dot(d,p)*k*6.28+time*S[i]); }
-          return g;
-        }
         void main(){
           vec2 p=vW.xz; vec3 v=normalize(cameraPosition-vW); float dist=length(cameraPosition-vW);
           float depth=max(0.,-terrainHeight(p));
-          float nearK=1.-smoothstep(300.,2500.,dist), midK=1.-smoothstep(1500.,9000.,dist);
-          vec4 d1=texture2D(detail,p/97.+vec2(time*.013,time*.008)), d2=texture2D(detail,p/31.-vec2(time*.021,-time*.012)), d3=texture2D(detail,p/9.+vec2(time*.04,time*.03));
-          vec2 sl=swell(p)*midK*(.7+wind*.8);
-          vec2 dn=vec2(d1.r-.5,d1.g-.5)*.35*midK+vec2(d2.r-.5,d2.b-.5)*.28*nearK+vec2(d3.g-.5,d3.r-.5)*.18*(1.-smoothstep(60.,400.,dist));
-          vec3 n=normalize(vec3(-sl.x*8.+dn.x,1.,-sl.y*8.+dn.y));
+          // Wave detail by distance band: ripples near, wind waves mid, glassy sheen far away.
+          float nearK=1.-smoothstep(150.,1200.,dist), midK=1.-smoothstep(800.,7000.,dist);
+          // Broad wind patches ("cat's paws"): rougher, darker zones drifting over the sea.
+          float wpatch=texture2D(detail,p/5200.+vec2(time*.0006,0.)).g;
+          float rough=(.55+.9*smoothstep(.35,.75,wpatch))*(.7+wind*.6);
+          vec4 d1=texture2D(detail,p/143.+vec2(time*.011,time*.006)), d2=texture2D(detail,p/47.-vec2(time*.017,-time*.01)), d3=texture2D(detail,p/11.+vec2(time*.035,time*.027));
+          vec2 dn=vec2(d1.r-.5,d1.g-.5)*.22*midK+vec2(d2.r-.5,d2.b-.5)*.16*nearK+vec2(d3.g-.5,d3.r-.5)*.09*(1.-smoothstep(40.,300.,dist));
+          dn*=rough;
+          vec3 n=normalize(vec3(dn.x,1.,dn.y));
           float NdV=max(dot(n,v),0.), F=.02+.98*pow(1.-NdV,5.);
           vec3 r=reflect(-v,n); r.y=abs(r.y);
-          vec3 sky=mix(skyCol,skyTop,pow(clamp(r.y,0.,1.),.45));
+          vec3 sky=mix(skyCol,skyTop,pow(clamp(r.y,0.,1.),.5));
           // Water body: light absorbed with depth; sand shows through in the shallows.
-          float clear=exp(-depth/3.5);
-          vec3 body=mix(deep,shallow,exp(-depth/14.));
-          body=mix(body,sand*.85,clear*.75);
-          body*=.75+.35*max(dot(n,sunDir),0.)*(1.-night*.8);
-          vec3 col=mix(body,sky,F*(.65+.35*midK));
-          // Sun: sharp glints + broad sheen along the sun path.
+          float clear=exp(-depth/3.);
+          vec3 body=mix(deep,shallow,exp(-depth/12.)*.85);
+          body=mix(body,sand*.8,clear*.7);
+          body*=.9+.1*wpatch;
+          vec3 col=mix(body,sky,F*.9);
+          // Sun: tight glints near, broad soft sun path farther out.
           vec3 h=normalize(sunDir+v); float NH=max(dot(n,h),0.);
-          col+=sunColor*(pow(NH,700.)*6.+pow(NH,60.)*.25)*(1.-night)*(.3+.7*F*4.);
-          // Shore foam: bands that wash in and out; wind whitecaps on crests offshore.
-          float band=sin(depth*5.-time*1.6+d1.r*4.)*.5+.5;
-          float foam=(1.-smoothstep(.05,1.3,depth))*smoothstep(.45,.85,band*.7+d2.g*.6)*nearK;
-          foam=max(foam,(1.-smoothstep(0.,.15,depth))*.8);
-          float caps=wind*smoothstep(.72,.9,d1.b*.6+d2.r*.5+length(sl)*3.)*smoothstep(4.,15.,depth)*midK;
-          col=mix(col,vec3(.93,.96,.97)*(1.-night*.75),clamp(foam+caps*.6,0.,1.));
+          col+=sunColor*(pow(NH,900.)*4.*(.4+.6*nearK)+pow(NH,90.)*.12)*(1.-night);
+          // Shore: lapping foam line and wet-sand darkening; rare whitecaps only in real wind.
+          float band=sin(depth*4.-time*1.3+d1.r*3.)*.5+.5;
+          float foam=(1.-smoothstep(.05,1.,depth))*smoothstep(.55,.9,band*.6+d2.g*.5)*(1.-smoothstep(300.,2500.,dist))*.8;
+          foam=max(foam,(1.-smoothstep(0.,.1,depth))*.35);
+          float caps=smoothstep(.5,.9,wind)*smoothstep(.86,.96,d1.b*.55+d2.r*.45)*smoothstep(6.,20.,depth)*nearK*.5;
+          col=mix(col,vec3(.9,.94,.95)*(1.-night*.75),clamp(foam+caps,0.,1.));
           gl_FragColor=vec4(col,1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -433,16 +432,16 @@ const World = (() => {
     const M = (x, y, z, sc = 1) => new T.Matrix4().compose(new V3(x, y, z), new T.Quaternion(), new V3(sc, sc, sc))
     const cb = new Models.Builder()
     cb.addGeometry(new T.CylinderGeometry(.035, .05, .2, 5).translate(0, .1, 0), '#4a3626', false)
-    cb.addGeometry(jag(new T.ConeGeometry(.42, .5, 9, 1), .35), '#b9c4b6', false, M(0, .38, 0))
-    cb.addGeometry(jag(new T.ConeGeometry(.33, .42, 9, 1), .3), '#dde6d8', false, M(0, .6, 0))
-    cb.addGeometry(jag(new T.ConeGeometry(.21, .36, 8, 1), .25), '#ffffff', false, M(0, .82, 0))
+    cb.addGeometry(jag(new T.ConeGeometry(.42, .5, 7, 1), .35), '#b9c4b6', false, M(0, .38, 0))
+    cb.addGeometry(jag(new T.ConeGeometry(.33, .42, 7, 1), .3), '#dde6d8', false, M(0, .6, 0))
+    cb.addGeometry(jag(new T.ConeGeometry(.21, .36, 6, 1), .25), '#ffffff', false, M(0, .82, 0))
     const conGeo = cb.geometry()
     const bb = new Models.Builder()
     bb.addGeometry(new T.CylinderGeometry(.04, .07, .4, 5).translate(0, .2, 0), '#55402c', false)
-    bb.addGeometry(new T.IcosahedronGeometry(.36, 1), '#c3cdb8', false, M(-.14, .55, .05))
-    bb.addGeometry(new T.IcosahedronGeometry(.33, 1), '#d7e0cc', false, M(.16, .58, -.08))
-    bb.addGeometry(new T.IcosahedronGeometry(.34, 1), '#ffffff', false, M(0, .78, .04))
-    bb.addGeometry(new T.IcosahedronGeometry(.26, 1), '#e9f0dc', false, M(.06, .62, .22))
+    bb.addGeometry(new T.IcosahedronGeometry(.36, 0), '#c3cdb8', false, M(-.14, .55, .05))
+    bb.addGeometry(new T.IcosahedronGeometry(.33, 0), '#d7e0cc', false, M(.16, .58, -.08))
+    bb.addGeometry(new T.IcosahedronGeometry(.34, 0), '#ffffff', false, M(0, .78, .04))
+    bb.addGeometry(new T.IcosahedronGeometry(.26, 0), '#e9f0dc', false, M(.06, .62, .22))
     const broGeo = bb.geometry()
     const mk = geo => new T.InstancedMesh(geo, new T.MeshLambertMaterial({ color: '#ffffff', vertexColors: true }), count)
     const con = mk(conGeo), bro = mk(broGeo)

@@ -399,19 +399,29 @@ const Models = (() => {
   }
   const GEAR_RE = /gear|wheel|tire|tyre|strut|oleo|landing|chassis|shassi/i
   const GLASS_RE = /canopy|glass|windshield|windscreen|cockpit_?gl|fonar/i
+  // Modelled exhaust flames/plumes: the game draws its own, matched to throttle.
+  const PLUME_RE = /plume|flame|afterburn|burner|exhaust_?fire/i
   const STORE_RE = /missile|aim[-_ ]?\d|r-?7[37]|r-?27|meteor|mica|pylon|bomb|tank|weapon|rocket|gbu|jdam|pl-?\d|sidewinder|amraam|launcher/i
   // Source models posed at an arbitrary angle get levelled by principal axes before the usual fitting.
   const GLB_ALIGN = { f15e: 1, mig29: 1 }
   // Hide small parts lying far from the airframe (loose missiles, display props).
+  // Hide small loose pieces that float well outside the airframe (display stands, labels, spare
+  // weapons). Judged against the airframe's robust extent (2nd–98th percentile of its vertices), so
+  // real tail fins, belly panels and nozzles far from the detailed cockpit are kept.
   function dropStrays(scene) {
     scene.updateMatrixWorld(true)
-    const parts = []; let total = 0
-    scene.traverse(o => { if (o.isMesh) { const b = new T.Box3().setFromObject(o), n = o.geometry.attributes.position.count; parts.push({ o, c: b.getCenter(new V3()), n, d: b.getSize(new V3()).length() }); total += n } })
-    if (!parts.length) return
-    const ctr = new V3(); for (const p of parts) ctr.addScaledVector(p.c, p.n / total)
-    let rms = 0; for (const p of parts) rms += p.c.distanceToSquared(ctr) * p.n / total
-    rms = Math.sqrt(rms)
-    for (const p of parts) if (p.n < total * .03 && p.c.distanceTo(ctr) > max(rms * 2.2, p.d)) p.o.visible = false
+    const parts = [], xs = [], ys = [], zs = [], v = new V3(); let total = 0
+    scene.traverse(o => {
+      if (!o.isMesh) return
+      const p = o.geometry.attributes.position, n = p.count, st = max(1, floor(n / 3000))
+      for (let i = 0; i < n; i += st) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); xs.push(v.x); ys.push(v.y); zs.push(v.z) }
+      parts.push({ o, c: new T.Box3().setFromObject(o).getCenter(new V3()), n }); total += n
+    })
+    if (parts.length < 2) return
+    const q = (a, f) => a[min(a.length - 1, floor(a.length * f))]
+    const lim = a => { a.sort((x, y) => x - y); const lo = q(a, .02), hi = q(a, .98), m = (hi - lo) * .25; return [lo - m, hi + m] }
+    const X = lim(xs), Y = lim(ys), Z = lim(zs)
+    for (const p of parts) if (p.n < total * .03 && (p.c.x < X[0] || p.c.x > X[1] || p.c.y < Y[0] || p.c.y > Y[1] || p.c.z < Z[0] || p.c.z > Z[1])) p.o.visible = false
   }
   function alignPCA(scene) {
     scene.updateMatrixWorld(true)
@@ -479,21 +489,112 @@ const Models = (() => {
     const env = environment(), gear = [], glass = []
     scene.traverse(o => {
       const nm = (o.name || '') + ' ' + ((o.material && o.material.name) || '')
-      if (STORE_RE.test(o.name || '')) o.visible = false
+      if (STORE_RE.test(o.name || '') || o.isMesh && PLUME_RE.test([].concat(o.material).map(m => m.name).join(' '))) o.visible = false
       else if (GEAR_RE.test(nm)) gear.push(o)
       else if (o.isMesh && GLASS_RE.test(nm)) glass.push(o)
       if (o.isMesh) {
         o.castShadow = o.receiveShadow = true
         o.geometry.userData.shared = true
-        for (const m of [].concat(o.material)) { m.userData.shared = true; if (m.isMeshStandardMaterial) { m.envMap = env; m.envMapIntensity = 1.05; m.roughness = min(m.roughness, .72) } }
+        for (const m of [].concat(o.material)) { m.userData.shared = true; if (m.isMeshStandardMaterial) { m.envMap = env; m.envMapIntensity = .9; tameAlbedo(m) } }
       }
     })
-    holder.userData = { gearNames: gear.map(o => o.name), glassNames: glass.map(o => o.name), nozzles: findNozzles(tp, spec, -yAxis, -minZ - spec.cgS), pts: surfaceSamples(scene, ctr, q, k, -yAxis, -minZ - spec.cgS) }
+    holder.userData = { gearNames: gear.map(o => o.name), glassNames: glass.map(o => o.name), pts: surfaceSamples(scene, ctr, q, k, -yAxis, -minZ - spec.cgS) }
+    if (!gear.length) holder.userData.gearNames = splitGear(holder, spec, holder.userData.pts)
+    holder.userData.nozzles = NOZ_SURF[spec.id] ? findNozzles(holder.userData.pts, spec) : findNozzlesV(tp, spec, -yAxis, -minZ - spec.cgS)
     return holder
+  }
+  // Imported models rarely name their landing gear, so find it by shape: wheels are the lowest
+  // points; gear = small connected pieces (wheels, struts, doors) hanging below the airframe near
+  // them. Those triangles move into per-leg pivots that fold up (nose forward, mains inward).
+  function splitGear(holder, spec, P) {
+    holder.updateMatrixWorld(true)
+    const ys = []; for (let i = 1; i < P.length; i += 3) ys.push(P[i]); ys.sort((a, b) => a - b)
+    const yMin = ys[floor(ys.length * .0005)], low = yMin + .45 * (0 - yMin)
+    // Models posed in flight configuration have no gear: their lowest points are stores/fins.
+    if (!(yMin < -.72 * spec.gear.h)) return []
+    // Wheel contact clusters.
+    const wheels = []
+    for (let i = 0; i < P.length; i += 3) {
+      if (P[i + 1] > yMin + .22) continue
+      const x = P[i], z = P[i + 2]
+      let w = wheels.find(w => Math.hypot(w.x - x, w.z - z) < 1.3)
+      if (!w) wheels.push(w = { x, z, n: 0, sx: 0, sz: 0 })
+      w.sx += x; w.sz += z; w.n++; w.x = w.sx / w.n; w.z = w.sz / w.n
+    }
+    const legs = wheels.filter(w => w.n > 3).sort((a, b) => b.n - a.n).slice(0, 4).map(w => ({ x: w.x, z: w.z, top: -1e9, tris: [] }))
+    if (!legs.length) return []
+    const v = new V3(), meshes = [], pending = []
+    holder.traverse(o => { if (o.isMesh && !o.isSkinnedMesh && o.visible) meshes.push(o) })
+    let allTri = 0; for (const o of meshes) allTri += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3
+    for (const o of meshes) {
+      const g = o.geometry, pos = g.attributes.position, idx = g.index ? g.index.array : null
+      const nTri = (idx ? idx.length : pos.count) / 3, vi = (t, k) => idx ? idx[t * 3 + k] : t * 3 + k
+      const W = new Float32Array(pos.count * 3)
+      for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld); W[i * 3] = v.x; W[i * 3 + 1] = v.y; W[i * 3 + 2] = v.z }
+      // Connected components (union-find over shared indices and coincident positions).
+      const par = new Int32Array(pos.count).map((_, i) => i), find = a => { while (par[a] !== a) a = par[a] = par[par[a]]; return a }
+      const uni = (a, b) => { a = find(a); b = find(b); if (a !== b) par[a] = b }
+      const seen = new Map()
+      for (let i = 0; i < pos.count; i++) { const key = Math.round(W[i * 3] * 500) + ',' + Math.round(W[i * 3 + 1] * 500) + ',' + Math.round(W[i * 3 + 2] * 500); const j = seen.get(key); if (j === undefined) seen.set(key, i); else uni(i, j) }
+      for (let t = 0; t < nTri; t++) { uni(vi(t, 0), vi(t, 1)); uni(vi(t, 0), vi(t, 2)) }
+      const comp = new Map()
+      for (let t = 0; t < nTri; t++) {
+        const c = find(vi(t, 0)); let b = comp.get(c)
+        if (!b) comp.set(c, b = { tris: [], x0: 1e9, x1: -1e9, y0: 1e9, y1: -1e9, z0: 1e9, z1: -1e9 })
+        b.tris.push(t)
+        for (let k = 0; k < 3; k++) { const i = vi(t, k) * 3; b.x0 = min(b.x0, W[i]); b.x1 = max(b.x1, W[i]); b.y0 = min(b.y0, W[i + 1]); b.y1 = max(b.y1, W[i + 1]); b.z0 = min(b.z0, W[i + 2]); b.z1 = max(b.z1, W[i + 2]) }
+      }
+      const taken = new Uint8Array(nTri)
+      for (const b of comp.values()) {
+        const size = max(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0)
+        if (b.y0 > low || size > max(2.6, spec.length * .18) || b.tris.length > allTri * .12) continue
+        const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2
+        let best = null, bd = 1.7
+        for (const L of legs) { const d = Math.hypot(L.x - cx, L.z - cz); if (d < bd) { bd = d; best = L } }
+        if (!best) continue
+        best.top = max(best.top, b.y1)
+        for (const t of b.tris) { taken[t] = 1; best.tris.push({ W, t, vi, o }) }
+      }
+      if (!taken.some(x => x)) continue
+      const keep = []; for (let t = 0; t < nTri; t++) if (!taken[t]) for (let k = 0; k < 3; k++) keep.push(vi(t, k))
+      pending.push(() => g.setIndex(keep))
+    }
+    // Need a whole tricycle (nose + both mains) or leave the model untouched.
+    const found = legs.filter(L => L.tris.length)
+    if (found.length < 3 || !found.some(L => abs(L.x) < .45) || !found.some(L => L.x > .45) || !found.some(L => L.x < -.45)) return []
+    pending.forEach(f => f())
+    const names = []
+    legs.forEach((L, li) => {
+      if (!L.tris.length) return
+      const byMesh = new Map()
+      for (const e of L.tris) { if (!byMesh.has(e.o)) byMesh.set(e.o, []); byMesh.get(e.o).push(e) }
+      const pivot = new T.Group(); pivot.name = '__gear' + li
+      pivot.position.set(L.x, min(L.top, -.2), L.z)
+      pivot.userData.retract = abs(L.x) < .45 ? 'nose' : (L.x > 0 ? 'R' : 'L')
+      for (const [o, list] of byMesh) {
+        const src = o.geometry.attributes, nm = new T.Matrix3().getNormalMatrix(o.matrixWorld)
+        const pos = [], nor = [], uv = [], n = new V3()
+        for (const { W, t, vi } of list) for (let k = 0; k < 3; k++) {
+          const i = vi(t, k)
+          pos.push(W[i * 3] - pivot.position.x, W[i * 3 + 1] - pivot.position.y, W[i * 3 + 2] - pivot.position.z)
+          if (src.normal) { n.fromBufferAttribute(src.normal, i).applyMatrix3(nm).normalize(); nor.push(n.x, n.y, n.z) }
+          if (src.uv) uv.push(src.uv.getX(i), src.uv.getY(i))
+        }
+        const g = new T.BufferGeometry()
+        g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+        if (nor.length) g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3)); else g.computeVertexNormals()
+        if (uv.length) g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+        g.userData.shared = true
+        const mesh = new T.Mesh(g, o.material); mesh.castShadow = mesh.receiveShadow = true
+        pivot.add(mesh)
+      }
+      holder.add(pivot); names.push(pivot.name)
+    })
+    return names
   }
   // Locate the real nozzle exits on an imported model: for each engine, the aftmost geometry inside a
   // tube around the spec's engine axis, re-centred on the ring found there. Flames attach to these.
-  function findNozzles(tp, spec, dy, dz) {
+  function findNozzlesV(tp, spec, dy, dz) {
     const out = []
     for (const n of spec.nozzles || []) for (const s of n.x ? [-1, 1] : [1]) {
       const nx = n.x * s, ny = n.y || 0, R = n.r * 1.1
@@ -507,6 +608,31 @@ const Models = (() => {
       for (let i = 0; i < tp.length; i += 3) { const x = tp[i], y = tp[i + 1] + dy, z = tp[i + 2] + dz; if (z > zMax - .2 && (!nx || x * nx > 0)) { const d = Math.hypot(x - cx, y - cy); if (d < R * 1.2) ds.push(d) } }
       ds.sort((a, b) => a - b); rr = ds.length ? ds[floor(ds.length * .8)] : n.r
       out.push({ x: cx, y: cy, z: zMax, r: clamp(rr * .92, n.r * .55, n.r * 1.1) })
+    }
+    return out
+  }
+  // Surface-sample variant (robust median centre); better where a ventral fin sits under the nozzle.
+  const NOZ_SURF = { j10c: 1 }
+  function findNozzles(P, spec) {
+    const out = [], pct = (arr, q) => { arr.sort((x, y) => x - y); return arr[min(arr.length - 1, floor(arr.length * q))] }
+    for (const n of spec.nozzles || []) for (const sd of n.x ? [-1, 1] : [1]) {
+      const nx = n.x * sd, ny = n.y || 0, R = n.r * 1.6
+      const side = i => !nx || P[i] * nx > 0
+      const zs = []
+      for (let i = 0; i < P.length; i += 3) if (side(i) && (P[i] - nx) ** 2 + (P[i + 1] - ny) ** 2 < R * R) zs.push(P[i + 2])
+      if (zs.length < 20) { out.push(null); continue }
+      const zMax = pct(zs, .995)
+      // Exit plane slab; robust (median) centre so fins/strakes near the nozzle don't drag it.
+      let cx = nx, cy = ny, rr = n.r
+      for (let it = 0; it < 3; it++) {
+        const xs = [], ys = []
+        for (let i = 0; i < P.length; i += 3) { if (!side(i) || P[i + 2] < zMax - .35) continue; if ((P[i] - cx) ** 2 + (P[i + 1] - cy) ** 2 < R * R) { xs.push(P[i]); ys.push(P[i + 1]) } }
+        if (xs.length < 12) break
+        cx = pct(xs, .5); cy = pct(ys, .5)
+        const ds = []; for (let j = 0; j < xs.length; j++) ds.push(Math.hypot(xs[j] - cx, ys[j] - cy))
+        rr = pct(ds, .85)
+      }
+      out.push({ x: cx, y: cy, z: zMax, r: clamp(rr, n.r * .6, n.r * 1.35) })
     }
     return out
   }
@@ -626,10 +752,25 @@ const Models = (() => {
   // Navigation lights: red (left) and green (right) wingtips, white tail; anti-collision strobes.
   let navTex = null
   function navLights(W) {
-    if (!navTex) { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.25, 'rgba(255,255,255,.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); navTex = new T.CanvasTexture(c) }
-    const mk = (col, x, y, z, strobe) => { const sp = new T.Sprite(new T.SpriteMaterial({ map: navTex, color: col, transparent: true, depthWrite: false, blending: T.AdditiveBlending, fog: false })); sp.position.set(x, y, z); sp.userData.strobe = strobe; sp.renderOrder = 9; return sp }
+    if (!navTex) { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.12, 'rgba(255,255,255,.85)'); gr.addColorStop(.3, 'rgba(255,255,255,.12)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); navTex = new T.CanvasTexture(c) }
+    const mk = (col, x, y, z, strobe) => { const sp = new T.Sprite(new T.SpriteMaterial({ map: navTex, color: col, transparent: true, depthWrite: false, blending: T.AdditiveBlending, fog: false })); sp.position.set(x, y, z); sp.userData.strobe = strobe; sp.renderOrder = 9; sp.scale.setScalar(.28); sp.material.opacity = .6; sp.visible = !strobe; return sp }
     return [mk('#ff2a1a', -W.tipX - .05, W.tipY, W.tipZ, false), mk('#2aff5a', W.tipX + .05, W.tipY, W.tipZ, false), mk('#ffffff', W.finTop.x, W.finTop.y + .05, W.finTop.z, true),
       mk('#ffffff', -W.tipX - .05, W.tipY, W.tipZ + .3, true), mk('#ffffff', W.tipX + .05, W.tipY, W.tipZ + .3, true)]
+  }
+  // Near-white liveries clip under ACES + sun and lose their panel detail; pull them down a little.
+  function tameAlbedo(m) {
+    let lum = (m.color.r + m.color.g + m.color.b) / 3
+    const img = m.map && m.map.image
+    if (img && img.width) {
+      try {
+        const c = document.createElement('canvas'); c.width = c.height = 8
+        const g = c.getContext('2d'); g.drawImage(img, 0, 0, 8, 8)
+        const d = g.getImageData(0, 0, 8, 8).data; let t = 0
+        for (let i = 0; i < d.length; i += 4) t += (d[i] + d[i + 1] + d[i + 2]) / 765
+        lum *= Math.pow(t / 64, 2.2)
+      } catch (e) { return }
+    }
+    if (lum > .5) m.color.multiplyScalar(clamp(.5 / lum, .78, 1))
   }
   function attachGLB(group, spec, parts) {
     const src = glbCache[spec.id]
@@ -858,7 +999,12 @@ const Models = (() => {
       else h.rotation.z = -h.userData.side * k * 1.55
       h.visible = c.gear > .02 && !h.userData.hidden
     }
-    if (parts.glbGear) for (const o of parts.glbGear) o.visible = c.gear > .5
+    if (parts.glbGear) for (const o of parts.glbGear) {
+      const k = 1 - c.gear, rt = o.userData.retract
+      if (rt === 'nose') o.rotation.x = k * PI / 2
+      else if (rt) o.rotation.z = (rt === 'R' ? -1 : 1) * k * PI / 2
+      o.visible = rt ? c.gear > .06 : c.gear > .5
+    }
     for (const w of parts.wings) w.rotation.y = -w.userData.side * (c.sweep || 0)
   }
 

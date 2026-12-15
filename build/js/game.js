@@ -20,8 +20,8 @@ const Game = (() => {
   let previewId = null, state = 'menu', S = null, last = performance.now(), preview = null, orbit = { yaw: 2.3, pitch: .25, auto: true }, fpsAcc = [0, 0], fps = 60
 
   // ---- Menu preview scene ----
-  menuScene.add(new T.HemisphereLight('#dbe8ff', '#4b4134', 1.1))
-  const key = new T.DirectionalLight('#ffd6a8', 3.2); key.position.set(-30, 25, -20); key.castShadow = true
+  menuScene.add(new T.HemisphereLight('#dbe8ff', '#4b4134', .9))
+  const key = new T.DirectionalLight('#ffd6a8', 2.9); key.position.set(-30, 25, -20); key.castShadow = true
   key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 120 })
   menuScene.add(key)
   const rim = new T.DirectionalLight('#8fb7ff', 1.4); rim.position.set(25, 10, 30); menuScene.add(rim)
@@ -47,7 +47,7 @@ const Game = (() => {
   const halo = new T.Mesh(new T.RingGeometry(1.03, 1.6, 96), new T.MeshBasicMaterial({ map: canvasTexture(256, 8, (g, W, H) => { const gr = g.createLinearGradient(0, 0, W, 0); gr.addColorStop(0, 'rgba(210,220,232,.13)'); gr.addColorStop(1, 'rgba(210,220,232,0)'); g.fillStyle = gr; g.fillRect(0, 0, W, H) }), transparent: true, depthWrite: false, toneMapped: false }))
   { const uv = halo.geometry.attributes.uv, p = halo.geometry.attributes.position; for (let i = 0; i < uv.count; i++) uv.setXY(i, (hypot(p.getX(i), p.getY(i)) - 1.03) / .57, .5) }
   halo.rotation.x = -PI / 2; halo.position.y = .01; menuScene.add(halo)
-  const spot = new T.SpotLight('#ffffff', 60, 0, .5, .6, 1.2); spot.position.set(0, 26, 6); spot.target.position.set(0, 0, 0); menuScene.add(spot, spot.target)
+  const spot = new T.SpotLight('#ffffff', 42, 0, .5, .6, 1.2); spot.position.set(0, 26, 6); spot.target.position.set(0, 0, 0); menuScene.add(spot, spot.target)
 
   // Only finished models are ever shown: while a jet's model streams in, the previous one stays
   // on the turntable with a loading note, then the new one swaps in. Neighbours preload.
@@ -77,8 +77,17 @@ const Game = (() => {
   }
 
   // ---- Resize / quality ----
+  // Dynamic resolution: hold ~60 fps by trading render resolution (down to 60%) for frame time.
+  const dynRes = { k: 1, slow: 0, fast: 0, ema: 1 / 60 }
+  function adaptRes(dt) {
+    if (document.hidden || dt <= 0 || dt >= .05) return
+    dynRes.ema += (dt - dynRes.ema) * .05
+    if (dynRes.ema > 1 / 54) { dynRes.slow += dt; dynRes.fast = 0 } else if (dynRes.ema < 1 / 59) { dynRes.fast += dt; dynRes.slow = 0 } else dynRes.slow = dynRes.fast = 0
+    if (dynRes.slow > 1.5 && dynRes.k > .6) { dynRes.k = max(.6, dynRes.k - .1); dynRes.slow = 0; dynRes.ema = 1 / 60; resize() }
+    else if (dynRes.fast > 6 && dynRes.k < 1) { dynRes.k = min(1, dynRes.k + .05); dynRes.fast = 0; resize() }
+  }
   function resize() {
-    const pr = [.75, 1, min(1.5, devicePixelRatio), min(2, devicePixelRatio)][save.quality]
+    const pr = [.75, 1, min(1.5, devicePixelRatio), min(2, devicePixelRatio)][save.quality] * dynRes.k
     renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight, false)
     camera.aspect = menuCam.aspect = innerWidth / innerHeight
     camera.updateProjectionMatrix(); menuCam.updateProjectionMatrix()
@@ -111,7 +120,7 @@ const Game = (() => {
     menuCam.lookAt(tgt)
     menuCam.setViewOffset(W, H, W / 2 - cx, H / 2 - cy, W, H)
     renderer.setClearColor(0x000000, 0)
-    renderer.toneMappingExposure = 1.05
+    renderer.toneMappingExposure = 1
     renderer.render(menuScene, menuCam)
   }
 
@@ -167,6 +176,7 @@ const Game = (() => {
     Portal.gameplay(true)
     resize()
     HUD.message(opts.mode === 'landing' ? 'Final approach · follow the ILS' : opts.mode === 'combat' ? 'Scramble! Take off — bandits expected' : 'Cleared for take-off, runway 36', '#59ff8a', 5)
+    if (!('ontouchstart' in window)) HUD.message('Shift / Z throttle · Space fire · R weapon · T lock · G gear', '#cfe8ff', 7)
     save.flights++; store()
   }
 
@@ -263,12 +273,13 @@ const Game = (() => {
     if (a.stores[kind] <= 0) { HUD.message('No ' + MISSILE[kind].name + ' left', '#ffc24a', 1.5); return }
     if (kind === 'ir') {
       const tgt = seekerTarget()
-      if (!tgt || Weapons.irSeeker(a, tgt) < 2) { HUD.message('NO TONE', '#ffc24a', 1.2); return }
-      Weapons.fireMissile(a, 'ir', tgt); HUD.message('FOX 2', '#59ff8a', 1.5)
+      // Without a tone the missile still launches and flies unguided along the boresight.
+      const tone = tgt && Weapons.irSeeker(a, tgt) >= 2
+      Weapons.fireMissile(a, 'ir', tone ? tgt : null); HUD.message(tone ? 'FOX 2' : 'FOX 2 — no tone', tone ? '#59ff8a' : '#ffc24a', 1.5)
     } else {
-      if (!t || !Weapons.canRadarLock(a, t)) { HUD.message('NO RADAR LOCK — press T', '#ffc24a', 1.5); return }
-      if (t.pos.distanceTo(a.pos) < MISSILE.rdr.minRange) { HUD.message('TOO CLOSE', '#ffc24a', 1.2); return }
-      Weapons.fireMissile(a, 'rdr', t); HUD.message('FOX 3', '#59ff8a', 1.5)
+      const lock = t && Weapons.canRadarLock(a, t)
+      if (lock && t.pos.distanceTo(a.pos) < MISSILE.rdr.minRange) { HUD.message('TOO CLOSE', '#ffc24a', 1.2); return }
+      Weapons.fireMissile(a, 'rdr', lock ? t : null); HUD.message(lock ? 'FOX 3' : 'FOX 3 — no lock (T to lock)', lock ? '#59ff8a' : '#ffc24a', 1.5)
     }
     Sound.fx.missile()
   }
@@ -296,10 +307,13 @@ const Game = (() => {
       const dist = (spec.length * 1.2 + 7) * (1 + Input.state.zoom), up = dist * .22
       lookQ.setFromEuler(tmpE.set(-look.y * .8, -look.x, 0, 'YXZ'))
       const target = a.quat.clone().multiply(lookQ)
-      c.q.slerp(target, 1 - exp(-dt * (a.onGround ? 10 : 6)))
+      c.q.slerp(target, 1 - exp(-dt * 8))
       const off = new V3(0, up, dist).applyQuaternion(c.q)
       camera.position.copy(a.pos).add(off)
-      camera.up.set(0, 1, 0).applyQuaternion(c.q)
+      // Camera roll follows the jet's bank smoothly (not every small gust), like a steady chase pilot.
+      if (!c.upS) c.upS = new V3(0, 1, 0)
+      c.upS.lerp(_v2.set(0, 1, 0).applyQuaternion(c.q), 1 - exp(-dt * 3)).normalize()
+      camera.up.copy(c.upS)
       camera.lookAt(_v1.copy(a.pos).add(new V3(0, up * .45, 0).applyQuaternion(c.q)))
       fov = 60 + 10 * clamp(a.ias / 450, 0, 1)
     } else if (S.view === 'cockpit') {
@@ -315,13 +329,18 @@ const Game = (() => {
       camera.up.set(0, 1, 0); camera.lookAt(a.pos)
     } else if (S.view === 'flyby') {
       // Spectator spot well ahead of the jet: hear it approach, pass close by, and roar away.
-      if (!c.flyby || c.flyby.distanceTo(a.pos) > 1600 || _v1.copy(a.pos).sub(c.flyby).dot(a.vel) > 0 && c.flyby.distanceTo(a.pos) > 450) {
-        const right = a.axis(RIGHT, new V3()), ahead = clamp(520 / max(a.vel.length(), 60), 1.6, 4.5)
-        c.flyby = a.pos.clone().addScaledVector(a.vel, ahead).addScaledVector(right, (18 + a.spec.semi) * (Math.random() < .5 ? -1 : 1)).add(new V3(0, 3 + Math.random() * 8, 0))
+      // Long dwell: approach for ~5 s, pass, then keep tracking as it flies away.
+      const spd = max(a.vel.length(), 60)
+      if (!c.flyby || c.flyby.distanceTo(a.pos) > 2600 || _v1.copy(a.pos).sub(c.flyby).dot(a.vel) > 0 && c.flyby.distanceTo(a.pos) > clamp(spd * 4.5, 500, 1400)) {
+        const right = a.axis(RIGHT, new V3()), ahead = clamp(1100 / spd, 3.5, 7)
+        c.flyby = a.pos.clone().addScaledVector(a.vel, ahead).addScaledVector(right, (22 + a.spec.semi + spd * .05) * (Math.random() < .5 ? -1 : 1)).add(new V3(0, 3 + Math.random() * 8, 0))
         c.flyby.y = max(c.flyby.y, a.groundHeight(c.flyby.x, c.flyby.z) + 3)
       }
-      camera.position.copy(c.flyby); camera.up.set(0, 1, 0); camera.lookAt(a.pos)
-      fov = clamp(30 * 260 / (c.flyby.distanceTo(a.pos) + 80), 18, 60)
+      camera.position.copy(c.flyby); camera.up.set(0, 1, 0)
+      // Aim straight at the jet; the zoom (fov) keeps it a steady size on screen.
+      if (!c.aim) c.aim = a.pos.clone()
+      c.aim.copy(a.pos); camera.lookAt(c.aim)
+      fov = clamp(30 * 260 / (c.flyby.distanceTo(a.pos) + 80), 12, 60)
     }
     // Shake from buffet, runway roll and the gun.
     // Smoothed (band-limited) shake: runway rumble grows with speed, buffet, gun, impacts.
@@ -361,7 +380,7 @@ const Game = (() => {
       const k = clamp(max(load * smooth(4.5, 8.5, max(a.gLoad, abs(a.alpha) / DEG / 2.5)), trans) * (.35 + humid), 0, 1)
       P.vapor.visible = k > .02; P.vapor.material.uniforms.k.value += (k - P.vapor.material.uniforms.k.value) * min(1, dt * 8); P.vapor.material.uniforms.t.value = S.time
     }
-    if (P.nav) { const night = World.state.tod && World.state.tod.night, ph = (S.time + (a.ai ? 0.37 : 0)) % 1.2; for (const L of P.nav) { const on = L.userData.strobe ? (ph < .06 || (ph > .16 && ph < .2)) : true; L.visible = on; L.scale.setScalar(L.userData.strobe ? 2.2 : (night ? 1.4 : .7)); L.material.opacity = L.userData.strobe ? 1 : (night ? 1 : .55) } }
+    if (P.nav) { const night = World.state.tod && World.state.tod.night, ph = (S.time + (a.ai ? 0.37 : 0)) % 1.2; for (const L of P.nav) { const on = L.userData.strobe ? (ph < .06 || (ph > .16 && ph < .2)) : true; L.visible = on; L.scale.setScalar(L.userData.strobe ? (night ? 1.1 : .6) : (night ? .55 : .3)); L.material.opacity = L.userData.strobe ? (night ? .9 : .7) : (night ? .85 : .45) } }
     if (a.smoke > 0 && Math.random() < a.smoke * 1.5) Effects.puff(_v1.set(0, 0, sp.length * .35).applyQuaternion(q).add(a.pos), _v2.copy(a.vel).multiplyScalar(.2), 'damage', 1)
     if (a.fire > 0) { Effects.puff(_v1.set(0, 0, sp.length * .3).applyQuaternion(q).add(a.pos), _v2.copy(a.vel).multiplyScalar(.6), 'fire', 1.3) }
   }
@@ -589,6 +608,7 @@ const Game = (() => {
     fpsAcc[0] += dt; fpsAcc[1]++; if (fpsAcc[0] > .5) { fps = fpsAcc[1] / fpsAcc[0]; fpsAcc[0] = fpsAcc[1] = 0 }
     if (state === 'menu') renderMenu(dt)
     else if (S) {
+      if (state === 'flying') adaptRes(dt)
       if (state === 'flying' || state === 'ending' || state === 'over') step(state === 'over' ? dt * .5 : dt)
       if (S) {
         updateCamera(dt)
