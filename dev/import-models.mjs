@@ -5,7 +5,7 @@
 import fs from 'fs'; import path from 'path'; import { fileURLToPath } from 'url'
 import { NodeIO } from '@gltf-transform/core'
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions'
-import { dedup, prune, weld, simplify, textureCompress, quantize, flatten, join, resample } from '@gltf-transform/functions'
+import { dedup, prune, weld, simplify, textureCompress, quantize, flatten, join, resample, metalRough } from '@gltf-transform/functions'
 import { MeshoptSimplifier } from 'meshoptimizer'
 import sharp from 'sharp'
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, '..')
@@ -20,11 +20,11 @@ for (const id of Object.keys(src)) {
   const doc = await io.read(raw)
   let tris = 0
   for (const m of doc.getRoot().listMeshes()) for (const p of m.listPrimitives()) { const ix = p.getIndices(); tris += (ix ? ix.getCount() : p.getAttribute('POSITION').getCount()) / 3 }
-  const ratio = Math.min(1, 90000 / tris)
-  await doc.transform(
+  const ratio = Math.min(1, (+process.env.TRIS || 90000) / tris)
+  await doc.transform(metalRough(), 
     dedup(), prune(), resample(), weld({ tolerance: 1e-4 }),
-    ...(ratio < 1 ? [simplify({ simplifier: MeshoptSimplifier, ratio, error: .002 })] : []),
-    textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [1024, 1024], quality: 82 }),
+    ...(ratio < 1 ? [simplify({ simplifier: MeshoptSimplifier, ratio, error: +process.env.ERR || .002 })] : []),
+    textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [+process.env.TEX || 1024, +process.env.TEX || 1024], quality: 82 }),
     quantize()
   )
   const glb = Buffer.from(await io.writeBinary(doc))

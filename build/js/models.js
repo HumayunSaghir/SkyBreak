@@ -394,19 +394,62 @@ const Models = (() => {
         new GLTFLoader().parse(buf.buffer, '', gltf => { try { glbCache[id] = prepareGLB(gltf.scene, AIRCRAFT_BY_ID[id]) } catch (e) { console.warn('model', id, e) } resolve(!!glbCache[id]) }, e => { console.warn('model', id, e); resolve(false) })
       }
       if (window.MODEL_DATA && MODEL_DATA[id]) return done()
-      const s = document.createElement('script'); s.src = 'models/' + id + '.js'; s.onload = done; s.onerror = () => resolve(false)
+      const s = document.createElement('script'); s.src = (window.MODEL_BASE || 'models/') + id + '.js'; s.onload = done; s.onerror = () => resolve(false)
       document.head.appendChild(s)
     }))
   }
   const GEAR_RE = /gear|wheel|tire|tyre|strut|oleo|landing|chassis|shassi/i
   const GLASS_RE = /canopy|glass|windshield|windscreen|cockpit_?gl|fonar/i
   const STORE_RE = /missile|aim[-_ ]?\d|r-?7[37]|r-?27|meteor|mica|pylon|bomb|tank|weapon|rocket|gbu|jdam|pl-?\d|sidewinder|amraam|launcher/i
+  // Source models posed at an arbitrary angle get levelled by principal axes before the usual fitting.
+  const GLB_ALIGN = { f15e: 1, mig29: 1 }
+  // Hide small parts lying far from the airframe (loose missiles, display props).
+  function dropStrays(scene) {
+    scene.updateMatrixWorld(true)
+    const parts = []; let total = 0
+    scene.traverse(o => { if (o.isMesh) { const b = new T.Box3().setFromObject(o), n = o.geometry.attributes.position.count; parts.push({ o, c: b.getCenter(new V3()), n, d: b.getSize(new V3()).length() }); total += n } })
+    if (!parts.length) return
+    const ctr = new V3(); for (const p of parts) ctr.addScaledVector(p.c, p.n / total)
+    let rms = 0; for (const p of parts) rms += p.c.distanceToSquared(ctr) * p.n / total
+    rms = Math.sqrt(rms)
+    for (const p of parts) if (p.n < total * .03 && p.c.distanceTo(ctr) > max(rms * 2.2, p.d)) p.o.visible = false
+  }
+  function alignPCA(scene) {
+    scene.updateMatrixWorld(true)
+    const pts = [], v = new V3(), m = new V3()
+    scene.traverse(o => { if (!o.isMesh || !o.visible) return; const p = o.geometry.attributes.position, st = max(1, floor(p.count / 4000)); for (let i = 0; i < p.count; i += st) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); pts.push(v.clone()); m.add(v) } })
+    if (pts.length < 10) return
+    m.divideScalar(pts.length)
+    const C = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+    for (const p of pts) { const d = [p.x - m.x, p.y - m.y, p.z - m.z]; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) C[i][j] += d[i] * d[j] }
+    // Jacobi eigen-decomposition of the symmetric covariance.
+    const A = C.map(r => r.slice()), E = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+    for (let it = 0; it < 30; it++) for (let p = 0; p < 2; p++) for (let q = p + 1; q < 3; q++) {
+      if (abs(A[p][q]) < 1e-12) continue
+      const th = .5 * Math.atan2(2 * A[p][q], A[q][q] - A[p][p]), c = cos(th), s = sin(th)
+      for (let k = 0; k < 3; k++) { const a = A[k][p], b = A[k][q]; A[k][p] = c * a - s * b; A[k][q] = s * a + c * b }
+      for (let k = 0; k < 3; k++) { const a = A[p][k], b = A[q][k]; A[p][k] = c * a - s * b; A[q][k] = s * a + c * b }
+      for (let k = 0; k < 3; k++) { const a = E[k][p], b = E[k][q]; E[k][p] = c * a - s * b; E[k][q] = s * a + c * b }
+    }
+    const ax = [0, 1, 2].map(i => ({ val: A[i][i], vec: new V3(E[0][i], E[1][i], E[2][i]) })).sort((a, b) => b.val - a.val)
+    const zA = ax[0].vec.normalize(), yA = ax[2].vec.normalize()
+    // Up = side of the vertical axis holding the canopy, else the side the fins stick out to.
+    let up = 0, gl = 0
+    scene.traverse(o => { if (o.isMesh && o.visible && GLASS_RE.test(o.name + ' ' + (o.material && o.material.name))) { up += new T.Box3().setFromObject(o).getCenter(new V3()).sub(m).dot(yA); gl++ } })
+    if (!gl) { let s3 = 0; for (const p of pts) { const d = v.copy(p).sub(m).dot(yA); s3 += d * d * d } up = s3 }
+    if (up < 0) yA.negate()
+    const xA = new V3().crossVectors(yA, zA).normalize()
+    const R = new T.Matrix4().makeBasis(xA, yA, zA).transpose()   // world -> aligned
+    scene.applyMatrix4(R)
+  }
   function prepareGLB(scene, spec) {
+    dropStrays(scene)
+    if (GLB_ALIGN[spec.id]) alignPCA(scene)
     scene.updateMatrixWorld(true)
     // Gather all vertices in model space.
     const pts = [], v = new V3()
     scene.traverse(o => {
-      if (!o.isMesh) return
+      if (!o.isMesh || !o.visible) return
       const p = o.geometry.attributes.position, step = max(1, floor(p.count / 6000))
       for (let i = 0; i < p.count; i += step) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); pts.push(v.x, v.y, v.z) }
     })
@@ -419,7 +462,7 @@ const Models = (() => {
     const tailSign = n ? sign(tailSum) || 1 : 1
     let yaw = lenAxis === 'z' ? (tailSign > 0 ? 0 : PI) : (tailSign > 0 ? -PI / 2 : PI / 2)
     const k = spec.length / L
-    const q = new T.Quaternion().setFromAxisAngle(UP, yaw)
+    const q = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), yaw)
     // Transform points to find the fuselage axis height at mid-length.
     let lo = 1e9, hi = -1e9, minZ = 1e9
     const tp = []

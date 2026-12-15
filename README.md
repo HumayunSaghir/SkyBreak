@@ -5,7 +5,7 @@ Open `build/index.html` in a WebGL browser (works from file://, no build step), 
 ## What's in the game
 - **20 real aircraft** with public-data performance (thrust, mass, wing area, Mach, G limits, roll rate, AoA, fuel, armament):
   F-22A, F-35A, F-16C, F-15E, F/A-18E, F-14, J-10C, J-20, J-35, JF-17, Rafale C, Typhoon, Gripen E, Su-57, Su-35S, Su-30MKI, MiG-29, Mirage 2000C, F-4E, MiG-21bis.
-  Procedural 3D models from planform/section data (`js/aircraft.js`, `js/models.js`).
+  Real 3D models from Sketchfab (CC Attribution, credited in-game), lazy-loaded per jet from `build/models/<id>.js`; procedural models (`js/aircraft.js`, `js/models.js`) are the fallback and the cockpit-view airframe.
 - **Modes**: Free flight, Combat (waves of AI fighters, scramble from the runway, land to rearm), Landing (10 km ILS final), Flight school (10-step lesson).
 - **4 maps** (Alpine, Canyon, Islands, Arctic) × time of day × weather with wind/gusts.
 - **Flight model** (`js/flight.js`): 6-DOF forces, ISA atmosphere, engine spool/afterburner with thrust lapse, lift curve with stall/post-stall, flaps, ground effect, transonic wave drag (CD0 calibrated to published top speed), fly-by-wire G/AoA limiter, thrust vectoring, G-LOC and over-G (Realistic), ground roll with brakes/nosewheel steering, rotation, tail strikes, touchdown grading, belly landings, runway excursions, FBW G-onset limiting, atmospheric turbulence, adverse yaw on non-FBW types, staged afterburner light-off.

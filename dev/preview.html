@@ -1,15 +1,19 @@
 <!doctype html><meta charset=utf-8><body style="margin:0;background:#132238">
 <canvas id=view width=300 height=300></canvas>
+<script>window.MODEL_BASE="../build/models/"</script>
 <script src="../build/three.min.js"></script>
 <script src="../build/js/util.js"></script>
 <script src="../build/js/aircraft.js"></script>
+<script src="../build/js/gltf.js"></script>
+<script src="../build/models/manifest.js"></script>
 <script src="../build/js/models.js"></script>
 <script>
 const renderer=new T.WebGLRenderer({canvas:view,antialias:true,preserveDrawingBuffer:true});renderer.setSize(300,300,false)
 renderer.toneMapping=T.ACESFilmicToneMapping
 const scene=new T.Scene();scene.background=new T.Color('#1b2c44')
 scene.add(new T.HemisphereLight('#dfeaff','#556070',1.6));const sun=new T.DirectionalLight('#fff3e0',2.6);sun.position.set(4,8,-5);scene.add(sun)
-function sheet(kind,ids){
+async function sheet(kind,ids){
+ for(const id of ids) await Models.ensure(id)
  const out=document.createElement('canvas'),cols=5,rows=Math.ceil(ids.length/cols);out.width=cols*300;out.height=rows*320
  const g=out.getContext('2d');g.fillStyle='#132238';g.fillRect(0,0,out.width,out.height)
  ids.forEach((id,i)=>{
