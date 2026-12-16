@@ -149,29 +149,41 @@ const World = (() => {
     cloudTex.userData.shared = true
   }
 
+  // Terrain: CDLOD. Square patches of one shared grid, laid on a quadtree that is fixed to the world
+  // (patches never slide, so the ground never "swims"), finer near the camera. Each vertex blends
+  // ("morphs") to the next coarser grid before its patch meets a coarser neighbour, in two stages, so
+  // the surface is continuous and crack-free at every distance.
+  const TER = { N: 32, s0: 10, levels: 7, r0: 0, max: 1024 }
   function makeTerrain(quality) {
-    const N = [160, 224, 320, 448][quality], a = .12
-    const g = new T.PlaneGeometry(2, 2, N, N); g.rotateX(-PI / 2)
-    const p = g.attributes.position
-    for (let i = 0; i < p.count; i++) {
-      const u = p.getX(i), v = p.getZ(i)
-      p.setXYZ(i, R * (a * u + (1 - a) * u * u * u), 0, R * (a * v + (1 - a) * v * v * v))
-    }
-    g.computeBoundingSphere(); g.boundingSphere.radius = R * 2
-    const spacing = R * a * 2 / N
+    TER.N = [16, 16, 32, 32][quality]; TER.s0 = [24, 14, 10, 7][quality]
+    const P0 = TER.N * TER.s0; TER.r0 = 3.4 * P0
+    TER.levels = 1; while (TER.r0 * 2 ** (TER.levels - 1) < R) TER.levels++
+    const base = new T.PlaneGeometry(1, 1, TER.N, TER.N); base.rotateX(-PI / 2); base.translate(.5, 0, .5)
+    const g = new T.InstancedBufferGeometry()
+    g.index = base.index; g.setAttribute('position', base.attributes.position)
+    const nodes = new T.InstancedBufferAttribute(new Float32Array(TER.max * 4), 4); nodes.setUsage(T.DynamicDrawUsage)
+    g.setAttribute('iNode', nodes); g.instanceCount = 0
+    uniforms.uN = { value: TER.N }; uniforms.uR0 = { value: TER.r0 }; uniforms.uAGL = { value: 0 }
     const mat = new T.MeshLambertMaterial({ color: '#ffffff' })
     const fragN = quality >= 3
     mat.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, uniforms)
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\n' + glslHeight + '\nvarying vec3 vWorld; varying vec3 vNW;')
+        .replace('#include <common>', '#include <common>\n' + glslHeight + '\nvarying vec3 vWorld; varying vec3 vNW; attribute vec4 iNode; uniform float uN,uR0,uAGL;')
         .replace('#include <beginnormal_vertex>', `
-          vec2 wp=(modelMatrix*vec4(position,1.)).xz;
+          // CDLOD morph: odd grid vertices slide onto the next coarser grid as the patch nears its range.
+          vec2 gi=floor(position.xz*uN+.5);
+          vec2 wq=iNode.xy+gi/uN*iNode.z;
+          float rl=uR0*exp2(iNode.w), dd=length(vec2(length(wq-cameraPosition.xz),uAGL));
+          float k1=clamp((dd-.72*rl)/(.2*rl),0.,1.), k2=clamp((dd-1.44*rl)/(.4*rl),0.,1.);
+          gi-=mod(gi,2.)*k1;
+          vec2 gr=floor(gi+.5); gi-=step(1.5,mod(gr,4.))*2.*k2*k1;
+          vec2 wp=iNode.xy+gi/uN*iNode.z;
           // Normal step grows with distance (vertex spacing grows too) to avoid aliasing.
           float e=max(6.,length(wp-cameraPosition.xz)*.012);
           float h0=terrainHeight(wp),hx=terrainHeight(wp+vec2(e,0.)),hz=terrainHeight(wp+vec2(0.,e));
           vec3 objectNormal=normalize(vec3(h0-hx,e,h0-hz)); vNW=objectNormal;`)
-        .replace('#include <begin_vertex>', 'vec3 transformed=vec3(position.x,h0,position.z); vWorld=vec3(wp.x,h0,wp.y);\n// Sea floor drawn well below the water plane so depth precision never lets it flicker through at altitude (water shading computes true depth itself).\nif(mapIndex>1.5&&mapIndex<2.5&&h0<0.) transformed.y=h0*1.5-6.*smoothstep(0.,-1.5,h0);')
+        .replace('#include <begin_vertex>', 'vec3 transformed=vec3(wp.x,h0,wp.y); vWorld=vec3(wp.x,h0,wp.y);\n// Sea floor drawn well below the water plane so depth precision never lets it flicker through at altitude (water shading computes true depth itself).\nif(mapIndex>1.5&&mapIndex<2.5&&h0<0.) transformed.y=h0*1.5-6.*smoothstep(0.,-1.5,h0);')
       sh.fragmentShader = (fragN ? '#define FRAG_N\n' : '') + sh.fragmentShader
         .replace('#include <common>', `#include <common>
           ${glslHeight}
@@ -259,8 +271,36 @@ const World = (() => {
     }
     const m = new T.Mesh(g, mat)
     m.frustumCulled = false; m.receiveShadow = true
-    m.userData.snap = spacing
+    base.dispose()
     return m
+  }
+  // Quadtree selection, matching the shader's distance (horizontal distance + height above ground).
+  const _fr = new T.Frustum(), _pm = new T.Matrix4(), _bx = new T.Box3()
+  function selectTerrain(camPos, camera) {
+    const g = terrain.geometry, arr = g.attributes.iNode.array, agl = max(0, camPos.y - surfaceAt(camPos.x, camPos.z))
+    uniforms.uAGL.value = agl
+    const cull = !!camera
+    if (cull) { camera.updateMatrixWorld(); _pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _fr.setFromProjectionMatrix(_pm) }
+    let n = 0
+    const range = l => TER.r0 * 2 ** l
+    const dist = (x, z, size) => { const dx = max(0, x - camPos.x, camPos.x - x - size), dz = max(0, z - camPos.z, camPos.z - z - size); return hypot(hypot(dx, dz), agl) }
+    const add = (x, z, size, l) => {
+      if (n >= TER.max) return
+      if (cull) { _bx.min.set(x, -900, z); _bx.max.set(x + size, 3400, z + size); if (!_fr.intersectsBox(_bx)) return }
+      arr[n * 4] = x; arr[n * 4 + 1] = z; arr[n * 4 + 2] = size; arr[n * 4 + 3] = l; n++
+    }
+    const sel = (x, z, size, l) => {
+      if (dist(x, z, size) > range(l)) return false
+      if (l === 0 || dist(x, z, size) > range(l - 1)) { add(x, z, size, l); return true }
+      const h = size / 2
+      for (const [cx, cz] of [[x, z], [x + h, z], [x, z + h], [x + h, z + h]]) if (!sel(cx, cz, h, l - 1)) add(cx, cz, h, l - 1)
+      return true
+    }
+    const L = TER.levels - 1, root = TER.N * TER.s0 * 2 ** L, rr = range(L)
+    for (let ix = floor((camPos.x - rr) / root); ix <= floor((camPos.x + rr) / root); ix++)
+      for (let iz = floor((camPos.z - rr) / root); iz <= floor((camPos.z + rr) / root); iz++) sel(ix * root, iz * root, root, L)
+    g.instanceCount = n; g.attributes.iNode.needsUpdate = true; g.attributes.iNode.addUpdateRange ? (g.attributes.iNode.clearUpdateRanges(), g.attributes.iNode.addUpdateRange(0, n * 4)) : 0
+    TER.count = n
   }
 
   // meadow, forest, rock, snow, sand, fieldA, fieldB, dry
@@ -443,7 +483,7 @@ const World = (() => {
   // Forests: conifers and broadleaf trees placed by the same forest mask as the terrain shader.
   function makeTrees(quality) {
     if (mapIndex === 1) return null
-    const count = [900, 2400, 5000, 9000][quality], area = [14000, 18000, 22000, 26000][quality]
+    const count = [3000, 8000, 14000, 22000][quality], area = [16000, 21000, 25000, 30000][quality]
     // Conifer: trunk + three jagged tiers, shaded darker at the base. Broadleaf: trunk + a lumpy
     // crown of overlapping blobs. Vertex colours carry the shading; instance colour the species tint.
     const jag = (g, k) => { const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y < .49) p.setXYZ(i, p.getX(i) * (1 + (Math.sin(i * 12.9) * .5) * k), y, p.getZ(i) * (1 + (Math.cos(i * 7.3) * .5) * k)) } return g }
@@ -470,14 +510,17 @@ const World = (() => {
     seed = 77
     let nc = 0, nb = 0
     for (let i = 0; i < count * 8 && nc + nb < count; i++) {
-      const x = (rng() - .5) * area, z = (rng() - .5) * area
-      if (abs(x + 120) < 560 && abs(z) < 2700) continue
+      // Half the trees within ~6 km of the base, where most of the flying happens.
+      const span = i % 2 ? area : min(area, 12000), x = (rng() - .5) * span, z = (rng() - .5) * span
+      if ((abs(x + 120) < 560 && abs(z) < 2700) || (abs(x) < 220 && abs(z) < 5500)) continue
       const h = heightAt(x, z)
       if (mapIndex === 2 && h < 6) continue
       const slope = 1 - 6 / hypot(heightAt(x + 6, z) - h, 6, heightAt(x, z + 6) - h)
       const f = forestAt(x, z, slope)
       // Dense in forests, sparse single trees elsewhere (none on the snowfields of the arctic).
-      if (rng() > f * .95 + (mapIndex === 3 ? 0 : .025)) continue
+      // Groves around the airfield boundary (outside the cleared strip) so the base sits in a landscape.
+      const nearBase = mapIndex !== 3 && abs(x + 120) < 1400 && abs(z) < 3600 ? .55 * smooth(.48, .56, sampleN(2, x, z, 300)) : 0
+      if (rng() > f * .95 + nearBase + (mapIndex === 3 ? 0 : .06)) continue
       const conifer = mapIndex === 3 || (mapIndex === 0 && (h > 450 || rng() < .55))
       const s = (conifer ? 8 : 7) + rng() * (conifer ? 14 : 9)
       tmp.position.set(x, h - .8, z); tmp.rotation.y = rng() * TAU
@@ -568,10 +611,9 @@ const World = (() => {
     return state
   }
 
-  function update(dt, camPos, focus) {
+  function update(dt, camPos, focus, camera) {
     if (!terrain) return
-    const s = terrain.userData.snap
-    terrain.position.set(round(camPos.x / s) * s, 0, round(camPos.z / s) * s)
+    selectTerrain(camPos, camera)
     sky.position.copy(camPos)
     sky.material.uniforms.time.value += dt
     if (water) { water.position.set(camPos.x, 0, camPos.z); water.material.uniforms.time.value += dt }
@@ -602,5 +644,5 @@ const World = (() => {
 
   const surfaceAt = (x, z) => { const h = heightAt(x, z); return mapIndex === 2 ? max(h, 0) : h }
   const isWater = (x, z) => mapIndex === 2 && heightAt(x, z) < 0
-  return { build, update, clear, heightAt, surfaceAt, isWater, windAt, get state() { return state }, get sun() { return sun }, get mapIndex() { return mapIndex } }
+  return { get _ter() { return TER }, build, update, clear, heightAt, surfaceAt, isWater, windAt, get state() { return state }, get sun() { return sun }, get mapIndex() { return mapIndex } }
 })()

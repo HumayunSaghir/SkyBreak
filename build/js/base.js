@@ -19,6 +19,18 @@ const Base = (() => {
     })
   }
 
+  // Apron concrete: 7.5 m slabs with joints, stains and tyre marks (texture covers 4 x 4 slabs).
+  function apronTex() {
+    seed = 9
+    const t = canvasTexture(256, 256, (g, W, H) => {
+      g.fillStyle = '#858680'; g.fillRect(0, 0, W, H)
+      for (let i = 0; i < 16; i++) { const v = (rng() - .5) * 14; g.fillStyle = `rgba(${v > 0 ? '255,255,250' : '0,0,0'},${abs(v) / 120})`; g.fillRect((i % 4) * 64, floor(i / 4) * 64, 64, 64) }
+      for (let i = 0; i < 9000; i++) { const v = 100 + rng() * 60; g.fillStyle = `rgba(${v},${v},${v - 4},.35)`; g.fillRect(rng() * W, rng() * H, 1 + rng() * 2, 1 + rng() * 2) }
+      for (let i = 0; i < 14; i++) { g.fillStyle = 'rgba(30,28,24,.06)'; g.beginPath(); g.ellipse(rng() * W, rng() * H, 6 + rng() * 22, 4 + rng() * 14, rng() * 3, 0, 7); g.fill() }
+      g.fillStyle = 'rgba(40,40,40,.35)'; for (let k = 0; k < W; k += 64) { g.fillRect(k, 0, 1.5, H); g.fillRect(0, k, W, 1.5) }
+    })
+    t.repeat.set(240 / 30, 900 / 30); return t
+  }
   function paint(w, h, draw) { return canvasTexture(w, h, draw) }
   // Markings are batched: one merged mesh (one draw call) per texture, built by flushDecals().
   let decals = new Map()
@@ -51,6 +63,148 @@ const Base = (() => {
     m.position.set(x, y + h / 2, z); m.castShadow = true; m.receiveShadow = true; group.add(m)
     if (solid) solids.push({ min: new V3(x - w / 2, y, z - d / 2), max: new V3(x + w / 2, y + h, z + d / 2) })
     return m
+  }
+
+
+  // ---- Airport buildings: shaped, textured, generated in code (no downloads) ----
+  // Textures are tiled in metres through world-space UVs, so every wall shows windows / panels at
+  // their true size whatever the building's dimensions.
+  function noiseFill(g, W, H, base, n, amp) {
+    g.fillStyle = base; g.fillRect(0, 0, W, H)
+    for (let i = 0; i < n; i++) { const v = rng() * amp; g.fillStyle = `rgba(${rng() < .5 ? '0,0,0' : '255,255,255'},${v})`; g.fillRect(rng() * W, rng() * H, 1 + rng() * 3, 1 + rng() * 3) }
+  }
+  let TX = null
+  function buildingTextures() {
+    seed = 41
+    return {
+      // One storey (3.6 m) by four window bays (12 m): concrete bands and dark glazing with mullions.
+      office: canvasTexture(256, 96, (g, W, H) => {
+        noiseFill(g, W, H, '#cfc8b8', 1400, .07)
+        const gl = g.createLinearGradient(0, 24, 0, 70); gl.addColorStop(0, '#5c7182'); gl.addColorStop(.5, '#2b3a47'); gl.addColorStop(1, '#22303b')
+        g.fillStyle = gl; g.fillRect(0, 26, W, 44)
+        g.fillStyle = '#d9d3c4'; for (let x = 0; x < W; x += 64) g.fillRect(x, 26, 6, 44)
+        g.fillStyle = 'rgba(210,220,228,.5)'; for (let x = 32; x < W; x += 64) g.fillRect(x, 26, 2, 44)
+        g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(0, 70, W, 3)
+      }),
+      // Corrugated metal cladding (vertical ribs every ~0.25 m over a 4 m tile).
+      metal: canvasTexture(128, 128, (g, W, H) => {
+        noiseFill(g, W, H, '#9aa4ab', 400, .05)
+        for (let x = 0; x < W; x += 8) { g.fillStyle = 'rgba(255,255,255,.16)'; g.fillRect(x, 0, 2, H); g.fillStyle = 'rgba(0,0,0,.16)'; g.fillRect(x + 4, 0, 2, H) }
+        g.fillStyle = 'rgba(0,0,0,.1)'; g.fillRect(0, H - 6, W, 6)
+      }),
+      // Hangar door: tall leaves with horizontal panel seams (6 m tile).
+      door: canvasTexture(128, 128, (g, W, H) => {
+        noiseFill(g, W, H, '#6f7c86', 300, .05)
+        g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0, 0, 3, H)
+        for (let y = 0; y < H; y += 21) { g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(0, y, W, 2); g.fillStyle = 'rgba(255,255,255,.08)'; g.fillRect(0, y + 2, W, 1) }
+      }),
+      // Weathered concrete with form-work joints (4 m tile).
+      concrete: canvasTexture(128, 128, (g, W, H) => {
+        noiseFill(g, W, H, '#a29d91', 900, .08)
+        g.fillStyle = 'rgba(0,0,0,.12)'; g.fillRect(0, 0, W, 2); g.fillRect(0, 0, 2, H)
+        const st = g.createLinearGradient(0, 0, 0, H); st.addColorStop(0, 'rgba(0,0,0,0)'); st.addColorStop(1, 'rgba(40,35,25,.12)'); g.fillStyle = st; g.fillRect(0, 0, W, H)
+      }),
+      roof: canvasTexture(64, 64, (g, W, H) => { noiseFill(g, W, H, '#5f6266', 300, .08) }),
+      // Tower cab glazing: tinted glass between white frames.
+      glass: canvasTexture(128, 32, (g, W, H) => {
+        const gl = g.createLinearGradient(0, 0, 0, H); gl.addColorStop(0, '#8fb2c8'); gl.addColorStop(.45, '#3c5c70'); gl.addColorStop(1, '#22394a')
+        g.fillStyle = gl; g.fillRect(0, 0, W, H); g.fillStyle = '#e8e6df'; for (let x = 0; x < W; x += 16) g.fillRect(x, 0, 2, H); g.fillRect(0, 0, W, 2); g.fillRect(0, H - 3, W, 3)
+      }),
+      sign: canvasTexture(256, 64, (g, W, H) => { g.fillStyle = '#1d2a36'; g.fillRect(0, 0, W, H); g.fillStyle = '#f2f2ee'; g.font = 'bold 40px Arial'; g.textAlign = 'center'; g.fillText('OPERATIONS', W / 2, 46) })
+    }
+  }
+  // World-space UVs: walls use (horizontal, height), roofs (x, z); tile sizes in metres.
+  function worldUV(geo, tw, th) {
+    const p = geo.attributes.position, n = geo.attributes.normal, uv = new Float32Array(p.count * 2)
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), nx = abs(n.getX(i)), ny = abs(n.getY(i))
+      if (ny > .7) { uv[i * 2] = x / tw; uv[i * 2 + 1] = z / tw }
+      else { uv[i * 2] = (nx > abs(n.getZ(i)) ? z : x) / tw; uv[i * 2 + 1] = y / th }
+    }
+    geo.setAttribute('uv', new T.BufferAttribute(uv, 2))
+    return geo
+  }
+  const mats = {}
+  function mat(name, opts = {}) {
+    if (!mats[name]) mats[name] = new T.MeshStandardMaterial(Object.assign({ map: TX[name], roughness: .85 }, opts))
+    return mats[name]
+  }
+  function part(geo, material, x, y, z, ry = 0) {
+    const m = new T.Mesh(geo, material); m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = m.receiveShadow = true; group.add(m); return m
+  }
+  // Box building: walls with one texture, a darker flat roof, a parapet and rooftop plant.
+  function block(x, z, w, h, d, wall, tw, th, opts = {}) {
+    const g = worldUV(new T.BoxGeometry(w, h, d).translate(x, h / 2, z), tw, th)
+    const roofMat = mat('roof'), m = new T.Mesh(g, [mat(wall), mat(wall), roofMat, roofMat, mat(wall), mat(wall)])
+    m.castShadow = m.receiveShadow = true; group.add(m)
+    if (opts.parapet) {
+      const pg = worldUV(new T.BoxGeometry(w + .6, .9, d + .6).translate(x, h + .45, z), 4, 4)
+      const pm = new T.Mesh(pg, [mat('concrete'), mat('concrete'), roofMat, roofMat, mat('concrete'), mat('concrete')]); pm.castShadow = true; group.add(pm)
+      seed = (x * 7 + z) | 0
+      for (let i = 0; i < opts.plant; i++) part(new T.BoxGeometry(2 + rng() * 3, 1.4 + rng(), 2 + rng() * 2), mat('metal'), x + (rng() - .5) * (w - 8), h + .8, z + (rng() - .5) * (d - 8))
+    }
+    solids.push({ min: new V3(x - w / 2, 0, z - d / 2), max: new V3(x + w / 2, h, z + d / 2) })
+    return m
+  }
+  function buildings() {
+    if (!TX) { TX = buildingTextures(); for (const t of Object.values(TX)) t.userData.shared = true }
+    for (const k in mats) delete mats[k]
+    // Hardened aircraft shelters: concrete vaults with closed back walls and armoured front doors.
+    for (let i = 0; i < 7; i++) {
+      const z = -250 + i * 110
+      const vault = worldUV(new T.CylinderGeometry(14, 14, 32, 24, 1, false, 0, PI).rotateZ(PI / 2).translate(-370, 0, z), 4, 4)
+      part(vault, mat('concrete'), 0, 0, 0)
+      const door = worldUV(new T.PlaneGeometry(22, 11).rotateY(PI / 2).translate(-353.85, 5.5, z), 6, 6)
+      part(door, mat('door', { roughness: .6, metalness: .3 }), 0, 0, 0)
+      part(new T.BoxGeometry(.8, 1.2, 24), mat('concrete'), -353.6, 11.2, z)
+      solids.push({ min: new V3(-386, 0, z - 14), max: new V3(-354, 14, z + 14) })
+    }
+    // Control tower: tapered concrete shaft, white catwalk, glazed cab, roof with antennas and a radar dome.
+    const tx = -250, tz = -420
+    part(worldUV(new T.CylinderGeometry(3.6, 4.6, 29, 10).translate(0, 14.5, 0), 4, 4), mat('concrete'), tx, 0, tz)
+    part(new T.CylinderGeometry(8.6, 8.6, .8, 12), mat('white', { map: null, color: '#e7e4dc' }), tx, 29.4, tz)
+    const cab = new T.CylinderGeometry(8.2, 7.2, 5.2, 12, 1, true); cab.translate(0, 32.4, 0)
+    const cu = cab.attributes.uv; for (let i = 0; i < cu.count; i++) cu.setX(i, cu.getX(i) * 6)
+    part(cab, mat('glass', { roughness: .12, metalness: .55, side: T.DoubleSide }), tx, 0, tz)
+    part(new T.CylinderGeometry(9.2, 8.4, 1.1, 12), mat('white'), tx, 35.5, tz)
+    part(new T.CylinderGeometry(.18, .18, 7, 6), mat('white'), tx + 3, 39.5, tz)
+    part(new T.SphereGeometry(1.4, 12, 8), mat('white'), tx - 3, 37.5, tz + 2)
+    solids.push({ min: new V3(tx - 8.6, 0, tz - 8.6), max: new V3(tx + 8.6, 36, tz + 8.6) })
+    // Tower base building and operations offices (glazed storeys, parapets, rooftop plant, sign).
+    block(tx - 4, tz + 16, 26, 7.2, 14, 'office', 12, 3.6, { parapet: true, plant: 2 })
+    block(-300, -560, 60, 14.4, 34, 'office', 12, 3.6, { parapet: true, plant: 6 })
+    block(-300, -640, 40, 10.8, 26, 'office', 12, 3.6, { parapet: true, plant: 4 })
+    const sg = new T.PlaneGeometry(14, 3.5).rotateY(PI / 2).translate(-269.7, 12, -560); part(sg, mat('sign', { roughness: .5 }), 0, 0, 0)
+    part(new T.BoxGeometry(3, .4, 12), mat('white'), -268.5, 4, -560)
+    // Maintenance hangars: corrugated walls, arched roofs, big panelled doors facing the apron.
+    for (let i = 0; i < 4; i++) {
+      const hx = -420, hz = 600 + i * 70
+      const walls = worldUV(new T.BoxGeometry(48, 10, 52).translate(hx, 5, hz), 4, 4)
+      const wm = new T.Mesh(walls, [mat('metal'), mat('metal'), mat('roof'), mat('roof'), mat('metal'), mat('metal')]); wm.castShadow = wm.receiveShadow = true; group.add(wm)
+      const arch = new T.CylinderGeometry(26, 26, 48, 28, 1, false, 0, PI).rotateZ(PI / 2).scale(1, 6 / 26, 1).translate(hx, 10, hz)
+      part(arch, mat('roofm', { map: TX.metal, color: '#c9cfd3', roughness: .6, metalness: .35, side: T.DoubleSide }), 0, 0, 0)
+      for (const s of [-1, 1]) {
+        const cap = new T.CircleGeometry(26, 28, 0, PI).scale(1, 6 / 26, 1).rotateY(PI / 2).translate(hx + s * 24, 10, hz)
+        part(worldUV(cap, 4, 4), mat('metal', {}), 0, 0, 0).material.side = T.DoubleSide
+      }
+      part(worldUV(new T.PlaneGeometry(46, 9.4).rotateY(PI / 2).translate(hx + 24.06, 4.7, hz), 6, 6), mat('door', { roughness: .6, metalness: .3 }), 0, 0, 0)
+      part(new T.BoxGeometry(.6, .6, 50), mat('concrete'), hx + 24.3, 9.6, hz)
+      solids.push({ min: new V3(hx - 24, 0, hz - 26), max: new V3(hx + 24, 16, hz + 26) })
+    }
+    // Fuel farm: tanks with domed roofs, a pipe rack and a bund wall.
+    for (let i = 0; i < 3; i++) {
+      const fz = -200 + i * 25
+      part(new T.CylinderGeometry(9, 9, 10, 24), mat('tank', { map: null, color: '#dcdad2', roughness: .5, metalness: .2 }), -470, 5, fz)
+      part(new T.SphereGeometry(9, 24, 6, 0, TAU, 0, .45).scale(1, .5, 1), mat('tank'), -470, 9.2, fz)
+      solids.push({ min: new V3(-479, 0, fz - 9), max: new V3(-461, 12, fz + 9) })
+    }
+    part(new T.BoxGeometry(1, 1.2, 80), mat('concrete'), -455, .6, -175)
+    // Apron flood-light masts.
+    for (const fz of [-150, 150, 450]) {
+      part(new T.CylinderGeometry(.35, .45, 22, 6), mat('white'), -195, 11, fz)
+      part(new T.BoxGeometry(1.4, 1, 4), mat('tank'), -195, 22.4, fz)
+      solids.push({ min: new V3(-196, 0, fz - 1), max: new V3(-194, 23, fz + 1) })
+    }
   }
 
   let elevation = 0
@@ -95,26 +249,10 @@ const Base = (() => {
       const link = new T.Mesh(new T.PlaneGeometry(130, 20), taxi.material); link.rotation.x = -PI / 2; link.position.set(-87, .035, z); group.add(link)
       decal(yellow, -87, z, 128, .3, PI / 2)
     }
-    const apron = new T.Mesh(new T.PlaneGeometry(240, 900), new T.MeshStandardMaterial({ color: '#7a7b76', roughness: .95 }))
+    const apron = new T.Mesh(new T.PlaneGeometry(240, 900), new T.MeshStandardMaterial({ map: apronTex(), roughness: .95 }))
     apron.rotation.x = -PI / 2; apron.position.set(-290, apronY - .02, 200); apron.receiveShadow = true; group.add(apron)
 
-    // Hardened aircraft shelters.
-    const shelterMat = new T.MeshStandardMaterial({ color: '#7e7a6f', roughness: .95 })
-    for (let i = 0; i < 7; i++) {
-      const z = -250 + i * 110, g = new T.CylinderGeometry(14, 14, 32, 18, 1, false, 0, PI)
-      const m = new T.Mesh(g, shelterMat); m.rotation.set(0, 0, PI / 2); m.position.set(-370, 0, z); m.castShadow = m.receiveShadow = true; group.add(m)
-      const door = new T.Mesh(new T.PlaneGeometry(22, 11), new T.MeshStandardMaterial({ color: '#3d4247', roughness: .7 }))
-      door.position.set(-353.9, 5.5, z); door.rotation.y = PI / 2; group.add(door)
-      solids.push({ min: new V3(-386, 0, z - 14), max: new V3(-354, 14, z + 14) })
-    }
-    // Control tower and buildings.
-    box(-250, 0, -420, 9, 30, 9, '#c9c4b5')
-    const cab = box(-250, 30, -420, 14, 6, 14, '#2c3a46'); cab.material.metalness = .6; cab.material.roughness = .2
-    box(-250, 36, -420, 15, 1, 15, '#d7d2c4')
-    box(-300, 0, -560, 60, 14, 34, '#b8b2a2'); box(-300, 0, -640, 40, 9, 26, '#a39d8d')
-    for (let i = 0; i < 4; i++) box(-420, 0, 600 + i * 70, 48, 16, 52, '#8e9297')
-    // Fuel tanks.
-    for (let i = 0; i < 3; i++) { const t = new T.Mesh(new T.CylinderGeometry(9, 9, 10, 20), new T.MeshStandardMaterial({ color: '#d8d6ce', roughness: .6 })); t.position.set(-470, 5, -200 + i * 25); t.castShadow = true; group.add(t); solids.push({ min: new V3(-479, 0, -209 + i * 25), max: new V3(-461, 10, -191 + i * 25) }) }
+    buildings()
     // Windsock pole.
     box(60, 0, -1300, .4, 8, .4, '#dddddd', false)
 

@@ -5,7 +5,7 @@ const { chromium } = require('playwright'), path = require('path'), { pathToFile
   const b = await chromium.launch({ channel: 'chrome', headless: false, args: ['--use-angle=d3d11', '--disable-frame-rate-limit', '--disable-gpu-vsync', '--window-size=1920,1080', '--window-position=0,0'] })
   const p = await b.newPage({ viewport: { width: 1536, height: 864 }, deviceScaleFactor: +(process.env.DPR || 1.25) }); p.on('pageerror', e => console.log('ERR', e.message))
   if (process.env.ALT) await p.addInitScript(v => { window.__alt = +v }, process.env.ALT); await p.addInitScript(q => localStorage.setItem('skybreak2', JSON.stringify({ quality: q, tutorialDone: true })), +q)
-  await p.goto(pathToFileURL(path.join(__dirname, '..', 'build', 'index.html')).href)
+  await p.goto(pathToFileURL(process.env.BUILD || path.join(__dirname, '..', 'build', 'index.html')).href)
   await p.waitForFunction(() => !document.querySelector('#menu').hidden, null, { timeout: 30000 })
   const gpu = await p.evaluate(() => { const gl = document.createElement('canvas').getContext('webgl2'); const d = gl.getExtension('WEBGL_debug_renderer_info'); return d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : '?' })
   await p.evaluate(([ac, mode, map]) => Game.start({ aircraft: ac, mode, map: +map, time: 1, weather: 1, assisted: true, difficulty: 1 }), [ac, mode, map])

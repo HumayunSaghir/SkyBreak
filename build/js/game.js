@@ -795,7 +795,7 @@ const Game = (() => {
       t0 = tk('step', t0)
       if (S) {
         updateCamera(dt)
-        World.update(dt, camera.position, S.player.pos)
+        World.update(dt, camera.position, S.player.pos, camera)
         Base.update(camera.position)
         Sound.listener(camera)
         Sound.update(dt, S.player, S.view, state === 'flying' && !S.player.crashed ? warnings(S.player) : {})
