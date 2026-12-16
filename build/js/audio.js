@@ -29,7 +29,7 @@ const Sound = (() => {
   function makePanner(ref) {
     const p = ctx.createPanner()
     p.panningModel = save.quality >= 2 ? 'HRTF' : 'equalpower'; p.distanceModel = 'inverse'
-    p.refDistance = ref; p.rolloffFactor = 1; p.maxDistance = 40000
+    p.refDistance = ref; p.rolloffFactor = ref >= 100 ? .8 : 1; p.maxDistance = 40000
     return p
   }
   // Ground reflection: an image source below the ground (second delay + panner). Interference
@@ -38,7 +38,9 @@ const Sound = (() => {
     node.rGain = gain(.28); node.rF = filter('lowpass', 1800, .5); node.delay2 = ctx.createDelay(8); node.pan2 = makePanner(40)
     chain(node.absorb, node.rF, node.rGain, node.delay2, node.pan2, dest)
   }
-  let camRef = null, lastView = null, camJump = false
+  let camRef = null, lastView = null, camJump = false, echo = null, echoIn = null, echoOut = null
+  // Send level into the echo: falls with distance far more slowly than the direct sound.
+  const echoLevel = d => 1 / (1 + d / 1500)
   const prevCam = new V3()
   const SOUND = 343, LEAD = .12
   // Delay automation: each frame re-plans a linear ramp from the current delay to the value
@@ -82,7 +84,7 @@ const Sound = (() => {
     // Directivity relative to the source's nose.
     const fwd = src.axis(FWD, _v2), cosA = -fwd.dot(rel) / d
     const tailAng = acos(clamp(-cosA, -1, 1))
-    const aft = .1 + .9 * exp(-pow((tailAng - .65) / .6, 2)), front = .25 + .75 * pow(max(0, cosA), 2)
+    const aft = .32 + .68 * exp(-pow((tailAng - .65) / .7, 2)), front = .35 + .65 * pow(max(0, cosA), 2)
     node.aftK = aft
     P(node.absorb.frequency, clamp(19000 / (1 + d / 900), 700, 19000), .05)
     // Supersonic approach: no sound reaches the listener until the shock passes.
@@ -98,6 +100,9 @@ const Sound = (() => {
     comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4; comp.attack.value = .004; comp.release.value = .25
     master = gain(save.volume); master.connect(comp); comp.connect(ctx.destination)
     for (const k of ['white', 'pink', 'brown', 'crackle']) buffers[k] = noiseBuffer(k)
+    const len = ctx.sampleRate * 3.6, ir = ctx.createBuffer(2, len, ctx.sampleRate)
+    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let lp = 0; for (let i = 0; i < len; i++) { const t = i / ctx.sampleRate; lp += (Math.random() * 2 - 1 - lp) * .18; d[i] = lp * Math.exp(-t / 1.05) * (t < .06 ? t / .06 : 1) * (1 + .6 * Math.exp(-pow((t - .35) / .08, 2))) } }
+    echo = ctx.createConvolver(); echo.buffer = ir; echoIn = gain(1); echoOut = gain(1.6); chain(echoIn, filter('lowpass', 2200, .5), echo, echoOut, master)
   }
 
   // Player engine + airframe sound graph.
@@ -114,8 +119,9 @@ const Sound = (() => {
     // External path: directivity -> air absorption -> propagation delay (Doppler) -> 3D panner.
     e.gF = gain(1); e.gA = gain(1); e.front.connect(e.gF); e.aft.connect(e.gA)
     e.absorb = filter('lowpass', 18000, .5); e.gF.connect(e.absorb); e.gA.connect(e.absorb)
-    e.delay = ctx.createDelay(8); e.pan = makePanner(40); e.ext = gain(0)
+    e.delay = ctx.createDelay(8); e.pan = makePanner(110); e.ext = gain(0)
     chain(e.absorb, e.delay, e.pan, e.ext, e.out)
+    e.echo = gain(0); e.delay.connect(e.echo); e.echo.connect(echoIn)
     addReflection(e, e.ext)
     // Exhaust crackle heard outside, behind the jet (shock-associated noise).
     e.crkX = gain(0); e.crkXF = filter('highpass', 700, .6); chain(crackle, e.crkXF, e.crkX, e.gA)
@@ -153,7 +159,7 @@ const Sound = (() => {
     for (const n of eng.nodes) try { n.stop() } catch (e) { }
     for (const o of eng.spools) try { o.stop() } catch (e) { }
     try { eng.buzzO.stop() } catch (e) { }
-    eng.out.disconnect(); eng = null
+    eng.out.disconnect(); if (eng.echo) eng.echo.disconnect(); eng = null
     stopWarnings(); stopGun()
   }
 
@@ -284,6 +290,7 @@ const Sound = (() => {
       P(eng.gF.gain, pr.front, .05); P(eng.gA.gain, pr.aft, .05)
       P(eng.crkX.gain, inCockpit ? 0 : (smooth(.9, 1, a.rpm) * .25 + a.ab * .6) * pr.silent, .05)
       P(eng.airExt.gain, inCockpit ? 0 : .5, .05)
+      P(eng.echo.gain, inCockpit ? 0 : .09 * echoLevel(pr.d) * pr.silent * (.4 + .6 * pr.aft), .25)
     }
     const rpm = a.rpm, n = clamp((rpm - .6) / .4, 0, 1), V = a.tas, q = a.qdyn, ab = a.ab
     const tone = a.spec.tone || 1
@@ -350,9 +357,10 @@ const Sound = (() => {
       s.f = filter('bandpass', 450, .55); s.g = gain(0); s.abF = filter('lowpass', 260, .6); s.abG = gain(0); s.wg = gain(0)
       s.gA = gain(1); s.gF = gain(1)
       chain(s.aftSrc, s.f, s.g, s.gA); chain(s.abSrc, s.abF, s.abG, s.gA); chain(s.wo, s.wg, s.gF)
-      s.absorb = filter('lowpass', 18000, .5); s.delay = ctx.createDelay(8); s.pan = makePanner(40); s.out = gain(1)
+      s.absorb = filter('lowpass', 18000, .5); s.delay = ctx.createDelay(8); s.pan = makePanner(110); s.out = gain(1)
       s.gA.connect(s.absorb); s.gF.connect(s.absorb); chain(s.absorb, s.delay, s.pan, s.out, master)
       addReflection(s, s.out)
+      s.echo = gain(0); s.delay.connect(s.echo); s.echo.connect(echoIn)
       enemies.set(id, s)
     }
     const pr = propagate(s, a, camRef, dt, false)
@@ -362,11 +370,12 @@ const Sound = (() => {
     s.wo.frequency.setTargetAtTime(1150 + 2600 * a.rpm, ctx.currentTime, .05)
     P(s.wg.gain, a.crashed ? 0 : .05 * pr.silent)
     P(s.gA.gain, pr.aft); P(s.gF.gain, pr.front)
+    P(s.echo.gain, a.crashed ? 0 : .07 * echoLevel(pr.d) * pr.silent, .25)
   }
   function removeEnemy(id) {
     const s = enemies.get(id); if (!s) return
     try { s.aftSrc.stop(); s.abSrc.stop(); s.wo.stop() } catch (e) { }
-    s.out.disconnect(); enemies.delete(id)
+    s.out.disconnect(); if (s.echo) s.echo.disconnect(); enemies.delete(id)
   }
   function listener(cam) {
     camRef = cam

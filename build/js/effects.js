@@ -232,24 +232,28 @@ const Effects = (() => {
 
   // Decoy flare visuals: white-hot magnesium core with a flickering halo, dripping sparks and a
   // dense white smoke trail laid continuously along its path. Physics lives in Weapons.
-  let flareTex = null
+  let flareTex = null, flareHaloTex = null
   function flareVisual(d, dt, burn) {
     if (!d.fx) {
-      if (!flareTex) flareTex = canvasTexture(64, 64, g => { const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.18, 'rgba(255,250,235,.95)'); gr.addColorStop(.42, 'rgba(255,210,150,.28)'); gr.addColorStop(1, 'rgba(255,180,110,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64) }, false)
-      const mk = (col, op) => { const sp = new T.Sprite(new T.SpriteMaterial({ map: flareTex, color: col, transparent: true, opacity: op, depthWrite: false, blending: T.AdditiveBlending, fog: false })); scene.add(sp); return sp }
-      d.fx = { core: mk('#ffffff', 1), halo: mk('#ffc890', .35), prev: d.pos.clone() }
+      // Crisp white-hot core (sharp edge, small) and a separate tight warm glow.
+      if (!flareTex) flareTex = canvasTexture(64, 64, g => { const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.16, 'rgba(255,255,250,1)'); gr.addColorStop(.26, 'rgba(255,244,214,.75)'); gr.addColorStop(.4, 'rgba(255,214,150,.14)'); gr.addColorStop(.62, 'rgba(255,190,120,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64) }, false)
+      if (!flareHaloTex) flareHaloTex = canvasTexture(64, 64, g => { const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,230,190,.9)'); gr.addColorStop(.3, 'rgba(255,200,140,.3)'); gr.addColorStop(1, 'rgba(255,170,100,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64) }, false)
+      const mk = (tex, col, op) => { const sp = new T.Sprite(new T.SpriteMaterial({ map: tex, color: col, transparent: true, opacity: op, depthWrite: false, blending: T.AdditiveBlending, fog: false })); scene.add(sp); return sp }
+      d.fx = { core: mk(flareTex, '#ffffff', 1), halo: mk(flareHaloTex, '#ffb070', .2), prev: d.pos.clone() }
     }
     const fx = d.fx, night = World.state.tod && World.state.tod.night
-    const fl = .82 + .36 * Math.random()
+    const fl = .9 + .2 * Math.random()
     fx.core.position.copy(d.pos); fx.halo.position.copy(d.pos)
-    fx.core.scale.setScalar(3.2 * burn * fl); fx.core.material.opacity = min(1, burn * 1.2)
-    fx.halo.scale.setScalar((night ? 18 : 12) * burn * (.9 + .2 * Math.random())); fx.halo.material.opacity = (night ? .5 : .28) * burn
+    fx.core.scale.setScalar(2.1 * burn * fl); fx.core.material.opacity = min(1, burn * 1.3)
+    fx.halo.scale.setScalar((night ? 9 : 4.5) * burn * (.92 + .16 * Math.random())); fx.halo.material.opacity = (night ? .45 : .16) * burn
     if (burn > .05) {
-      // Trail: puffs spaced ≤1.2 m along the path travelled this frame.
-      const seg = tmpP.copy(d.pos).sub(fx.prev), L = seg.length(), n = min(14, max(1, ceil(L / 1.2)))
-      for (let i = 1; i <= n; i++) smoke.emit(tmpV.copy(fx.prev).addScaledVector(seg, i / n), _fv.set(rand(-.6, .6), rand(.2, .9), rand(-.6, .6)), rand(3.5, 6.5), (1.7 + rand(0, .7)) * (.6 + .4 * burn), 3.2, [.97, .97, .98, .7 * burn], [.97, .97, .98, 0], .4, .35)
-      if (Math.random() < dt * 22 * burn) fire.emit(d.pos, _fv.set(rand(-3, 3), rand(-6, -1), rand(-3, 3)), rand(.3, .7), .5, -.3, C.spark, C.sparkEnd, .8, -9.8)
-      if (Math.random() < dt * 30) fire.emit(d.pos, _fv.set(0, 0, 0), .12, 3.2 * burn, -4, C.flare, C.flareEnd, 0, 0)
+      // Fire tail: short-lived hot particles shed backwards along the flare's motion relative to the air.
+      const n = min(6, max(1, ceil(dt * 240)))
+      for (let i = 0; i < n; i++) fire.emit(tmpV.copy(fx.prev).lerp(d.pos, i / n), _fv.copy(d.vel).multiplyScalar(.82), rand(.08, .16), rand(.5, .85) * burn, -1.5, [1, .93, .75, .95], [1, .55, .2, 0], 2.5, 0)
+      // Smoke trail: dense white puffs every ≤1 m along the path, slightly shaded so they read against the ground.
+      const seg = tmpP.copy(d.pos).sub(fx.prev), L = seg.length(), m = min(18, max(1, ceil(L / 1)))
+      for (let i = 1; i <= m; i++) smoke.emit(tmpV.copy(fx.prev).addScaledVector(seg, i / m), _fv.set(rand(-.5, .5), rand(.2, .8), rand(-.5, .5)), rand(4, 7), (1.3 + rand(0, .6)) * (.6 + .4 * burn), 2.6, [.93, .93, .95, .85 * burn], [.86, .87, .9, 0], .4, .35)
+      if (Math.random() < dt * 16 * burn) fire.emit(d.pos, _fv.set(rand(-3, 3), rand(-6, -1), rand(-3, 3)), rand(.3, .6), .35, -.3, C.spark, C.sparkEnd, .8, -9.8)
     }
     fx.prev.copy(d.pos)
     if (night && flash.intensity < 2e3 * burn) { flash.position.copy(d.pos); flash.color.set('#ffe2b8'); flash.intensity = 2e3 * burn }

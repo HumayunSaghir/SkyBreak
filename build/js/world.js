@@ -176,6 +176,7 @@ const World = (() => {
         .replace('#include <common>', `#include <common>
           ${glslHeight}
           uniform sampler2D detail; uniform float snowLine,wet,fields,forestAmt,hazeBase; uniform vec3 palette[8];
+          vec4 texS(vec2 uv){ vec2 x=uv*256.+.5, i=floor(x), f=x-i; f=f*f*f*(f*(f*6.-15.)+10.); return texture2D(detail,(i+f-.5)/256.); }
           varying vec3 vWorld; varying vec3 vNW;`)
         .replace('#include <color_fragment>', `
           vec3 P=vWorld; float h=P.y, dist=length(P-cameraPosition);
@@ -186,7 +187,8 @@ const World = (() => {
           #else
             vec3 wN=normalize(vNW);
           #endif
-          vec4 t1=texture2D(detail,P.xz/53.), t2=texture2D(detail,P.xz/611.), t3=texture2D(detail,P.xz/4700.), t4=texture2D(detail,P.xz/13.);
+          vec4 t1=texture2D(detail,P.xz/53.), t2=texS(P.xz/611.), t3=texS(P.xz/4700.), t4=texture2D(detail,P.xz/13.);
+          float farK=smoothstep(1500.,12000.,dist);
           float nearK=1.-smoothstep(250.,1400.,dist);
           // Fine bump and grain only where they can be seen (saves texture fetches on most of the screen).
           if(nearK>0.){ float bx=texture2D(detail,(P.xz+vec2(2.,0.))/53.).r, bz=texture2D(detail,(P.xz+vec2(0.,2.))/53.).r;
@@ -200,7 +202,7 @@ const World = (() => {
           col*=vec3(1.+(t3.g-.5)*.1,1.,1.-(t3.g-.5)*.12);
           col*=.96+.08*t1.g;
           // Forest stands.
-          float forest=forestAmt*smoothstep(.5,.58,t3.g*.65+t2.b*.35+slope*.25)*(1.-smoothstep(snowLine-500.,snowLine-150.,h))*(1.-smoothstep(.45,.6,slope));
+          float fw=.04+.07*farK; float forest=forestAmt*smoothstep(.54-fw,.54+fw,t3.g*.65+t2.b*.35+slope*.25)*(1.-smoothstep(snowLine-500.,snowLine-150.,h))*(1.-smoothstep(.45,.6,slope));
           if(islands) forest*=smoothstep(8.,25.,h);
           col=mix(col,palette[1]*(.7+.6*t4.r*t1.g),forest);
           // Farmland patchwork on flat lowland.
@@ -210,6 +212,8 @@ const World = (() => {
           vec3 fc=hs<.3?palette[5]:hs<.6?palette[6]:hs<.85?mix(palette[0],palette[5],.5):palette[7];
           fc*=.9+.18*fract(hs*13.7);
           fc=mix(fc,col,.3);
+          // Far away the hard-edged field cells alias into noise: blend them toward their average tone.
+          fc=mix(fc,mix(mix(palette[5],palette[6],.5),col,.45),smoothstep(2500.,9000.,dist));
           fc*=1.+.07*sin((hs>.5?fr.x*fsz.x:fr.y*fsz.y)*.9)*(1.-smoothstep(150.,700.,dist));
           float edge=min(min(fr.x,1.-fr.x)*fsz.x,min(fr.y,1.-fr.y)*fsz.y);
           float hedge=(1.-smoothstep(2.,6.,edge))*(1.-smoothstep(1200.,4000.,dist));
@@ -221,7 +225,7 @@ const World = (() => {
           vec3 rc=palette[2]*(.72+.5*t1.a*t2.g)*(.9+.14*sin(h*.11+t2.g*5.));
           col=mix(col,rc,rock);
           // Snow: ragged line, sheds from steep faces, thin in forests.
-          float sn=smoothstep(snowLine-70.,snowLine+70.,h+(t2.g-.5)*420.+(t1.r-.5)*50.-slope*380.)*(1.-smoothstep(.5,.72,slope))*(1.-forest*.85);
+          float sw=70.+dist*.015; float sn=smoothstep(snowLine-sw,snowLine+sw,h+(t2.g-.5)*420.+(t1.r-.5)*50.-slope*380.)*(1.-smoothstep(.5,.72,slope))*(1.-forest*.85);
           col=mix(col,palette[3]*(.93+.07*t1.r),sn);
           if(islands){ float b=max(smoothstep(3.,9.,h+(t1.r-.5)*5.),1.-baseMask(P.xz)); col=mix(palette[4]*(.88+.2*t1.r)*(h<1.5?.78:1.),col,b); }
           if(mapIndex>.5&&mapIndex<1.5){

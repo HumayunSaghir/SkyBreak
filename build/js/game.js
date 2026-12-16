@@ -228,6 +228,7 @@ const Game = (() => {
   function stageLoadout(a, n) {
     const sp = a.spec, rdr = sp.rdr > 0 ? max(sp.rdr, n + 2) : 0
     Object.assign(a.stores, { ir: max(sp.ir, 2 * n + 2 + (rdr ? 0 : n)), rdr, gun: sp.gun, flares: 60, chaff: 60 })
+    S.fullLoad = { ir: a.stores.ir, rdr: a.stores.rdr, gun: a.stores.gun }
     a.fuel = max(a.fuel, a.spec.fuel * .85)
     // Field repair between stages: airframe, engine and any fire.
     for (const k in a.health) a.health[k] = 100; a.fire = 0; a.smoke = 0
@@ -286,6 +287,24 @@ const Game = (() => {
     } else if (S.stageState === 'cleared') {
       S.stageTimer -= dt
       if (S.stageTimer <= 0) beginStage(S.stage + 1)
+    }
+  }
+
+  // An emptied weapon is restocked in the air after a short reload (missiles reappear on the pylons).
+  const RELOAD = 6, WNAME = { ir: 'IR missiles', rdr: 'Radar missiles', gun: 'Gun ammunition' }
+  function restock(a, dt) {
+    const full = S.fullLoad || { ir: a.spec.ir, rdr: a.spec.rdr, gun: a.spec.gun }
+    S.reload = S.reload || {}
+    for (const k of ['ir', 'rdr', 'gun']) {
+      if (!(full[k] > 0)) continue
+      if (a.stores[k] > 0) { S.reload[k] = 0; continue }
+      if (!S.reload[k]) { S.reload[k] = RELOAD; HUD.message(WNAME[k] + ' empty — reloading', '#ffc24a', 2.5) }
+      S.reload[k] -= dt
+      if (S.reload[k] <= 0) {
+        a.stores[k] = full[k]; S.reload[k] = 0
+        if (k !== 'gun') for (const st of S.model.userData.parts.stores) if (st.userData.kind === k && !st.userData.lost) st.visible = true
+        HUD.message(WNAME[k] + ' reloaded', '#59ff8a', 2.5); Sound.fx.click()
+      }
     }
   }
 
@@ -558,6 +577,7 @@ const Game = (() => {
     if (gunOn) { Weapons.fireGun(a, dt); Sound.startGun(a.gunDef.rate) } else Sound.stopGun()
     S.gunFiring = gunOn
     if (a.flareCD > 0) a.flareCD = max(0, a.flareCD - dt)
+    if (!a.crashed && !a.onGround) restock(a, dt)
     // Sensors.
     if (S.locked && (S.locked.crashed || S.locked.pos.distanceTo(a.pos) > 70000)) S.locked = null
     if (!S.locked && S.enemies.some(e => !e.a.crashed)) lockTarget(false)
@@ -721,7 +741,8 @@ const Game = (() => {
   }
   function hudState() {
     const a = S.player, w = S.weapon
-    const weapon = { mode: w, label: w === 'gun' ? (a.gunDef.name + ' ' + a.stores.gun) : MISSILE[w].name + ' ' + a.stores[w], seeker: S.seekerState, seekerTarget: S.seekerTarget }
+    const rl = S.reload && S.reload[w] > 0 ? '  RELOAD ' + Math.ceil(S.reload[w]) + 's' : ''
+    const weapon = { mode: w, label: (w === 'gun' ? (a.gunDef.name + ' ' + a.stores.gun) : MISSILE[w].name + ' ' + a.stores[w]) + rl, seeker: S.seekerState, seekerTarget: S.seekerTarget }
     if (w === 'ir') { weapon.status = S.seekerState === 2 ? 'TONE · SHOOT' : S.seekerState === 1 ? 'SEEKING' : 'NO TGT'; weapon.statusColor = S.seekerState === 2 ? '#ffc24a' : undefined }
     if (w === 'rdr') { const ok = S.locked && Weapons.canRadarLock(a, S.locked); const d = ok ? S.locked.pos.distanceTo(a.pos) : 0; weapon.status = !ok ? 'NO LOCK (T)' : d < MISSILE.rdr.range ? 'IN RNG ' + fmt.dist(d) : 'OUT OF RNG'; weapon.statusColor = ok && d < MISSILE.rdr.range ? '#ffc24a' : undefined }
     if (w === 'gun' && S.locked) weapon.status = 'RNG ' + fmt.dist(S.locked.pos.distanceTo(a.pos))
