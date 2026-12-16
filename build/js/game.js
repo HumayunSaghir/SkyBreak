@@ -95,7 +95,13 @@ const Game = (() => {
   function resize() {
     // High renders at CSS-pixel resolution with MSAA (measured: integrated GPUs hold 60+ fps);
     // Ultra goes to the display's native density.
-    const pr = [.75, 1, 1, min(2, devicePixelRatio)][save.quality] * dynScale
+    // Phones and tablets pack 2-3 device pixels into each CSS pixel: rendering at 1 CSS pixel there
+    // stretches a ~900x400 image over the whole screen (blurry). Touch devices render at real screen
+    // density, capped per quality so mid-range phones keep their frame rate (dynamic resolution still
+    // steps down on slow GPUs, never below 1 CSS pixel).
+    const dpr = devicePixelRatio || 1, touch = Input.touch || matchMedia('(pointer:coarse)').matches
+    const pr = touch ? max(min(dpr, 1), min(dpr, [1.25, 1.5, 2, 2.5][save.quality]) * dynScale)
+      : [.75, 1, 1, min(2, dpr)][save.quality] * dynScale
     renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight, false)
     camera.aspect = menuCam.aspect = innerWidth / innerHeight
     camera.updateProjectionMatrix(); menuCam.updateProjectionMatrix()

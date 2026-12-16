@@ -25,7 +25,7 @@ const Portal = (() => {
           sdk.game.addSettingsChangeListener && sdk.game.addSettingsChangeListener(s => { cgMuted = !!s.muteAudio; Sound.setMuted(cgMuted) })
         } catch (e) { }
         // Touch controls by the platform's device type, not by touch detection.
-        try { const t = sdk.user.systemInfo.device.type; if (t) Input.setTouch(t !== 'desktop') } catch (e) { }
+        try { const t = sdk.user.systemInfo.device.type; if (t) { Input.setTouch(t !== 'desktop'); if (typeof Game !== 'undefined' && Game.resize) Game.resize() } } catch (e) { }
         // Cloud progress (Data module): the platform copy wins over this browser's copy.
         try { const s = sdk.data.getItem(SAVE_KEY); if (s) Object.assign(save, JSON.parse(s)); else sdk.data.setItem(SAVE_KEY, JSON.stringify(save)) } catch (e) { }
         try { if (await sdk.ad.hasAdblock()) rewardOK = false } catch (e) { }
