@@ -6,7 +6,7 @@ const { chromium } = require('playwright'), path = require('path'), { pathToFile
   const p = await b.newPage({ viewport: { width: 640, height: 400 } }); const errs = []
   p.on('pageerror', e => errs.push(e.message))
   await p.addInitScript(() => localStorage.setItem('skybreak2', JSON.stringify({ quality: 0, tutorialDone: true })))
-  await p.goto(pathToFileURL(path.join(__dirname, '..', 'build', 'index.html')).href); await p.waitForTimeout(1000)
+  await p.goto(pathToFileURL(process.env.BUILD || path.join(__dirname, '..', 'build', 'index.html')).href); await p.waitForTimeout(1000)
   await p.evaluate(() => Game.start({ aircraft: 'f16c', mode: 'free', map: 0, time: 1, weather: 0, assisted: true, difficulty: 1 })); await p.waitForFunction(() => Game.session)
   await Promise.all(['mig29', 'su35'].map(id => p.evaluate(id => Models.ensure(id), id)))
   const res = await p.evaluate(async ([kind, N, diff, R]) => {

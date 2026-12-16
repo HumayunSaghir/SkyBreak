@@ -4,7 +4,7 @@ Upload files (built by `package.ps1`):
 - **Poki:** `Skybreak-Poki.zip` (Poki SDK v2 injected)
 - **CrazyGames:** `Skybreak-CrazyGames.zip` (CrazyGames SDK v3 injected)
 
-Cover images are in `launch/covers/`.
+Cover images are in `launch/covers/`: `crazygames-1920x1080.jpg`, `crazygames-800x1200.jpg`, `crazygames-800x470.jpg` (CrazyGames landscape, portrait and small) and `poki-628x628.jpg` (Poki square; Poki usually makes its own thumbnails too). Re-render with `node dev/cover.cjs`.
 
 ---
 
