@@ -234,7 +234,12 @@ class Aircraft {
     const storesK = 1 - .04 * (this.stores.ir + this.stores.rdr) / 2
     const rollAuth = clamp(q / 6000, .04, 1) * (abs(this.alpha) > this.aStall ? .35 : 1) * (.4 + .6 * this.health.tail / 100) * storesK
     let rollCmd = this.input.roll * sp.rollRate * DEG * rollAuth
-    if (env.assisted && !this.ai && abs(this.input.roll) < .05 && abs(bank) < 50 * DEG && abs(pitch) < 60 * DEG) rollCmd = -bank * .9 * rollAuth
+    // Rudder turns: sideslip rolls the jet toward the nose (dihedral effect), so the flight path follows
+    // the nose instead of the jet crabbing sideways. Assisted: rudder alone rolls into a gentle 30° bank
+    // and the flight controls fly a coordinated turn; wings are levelled only when no rudder is held.
+    if (env.assisted && !this.ai && abs(this.input.roll) < .05 && abs(this.input.yaw) > .05 && abs(pitch) < 60 * DEG) rollCmd = clamp(this.input.yaw * 30 * DEG - bank, -.6, .6) * 1.6 * rollAuth
+    else if (env.assisted && !this.ai && abs(this.input.roll) < .05 && abs(bank) < 50 * DEG && abs(pitch) < 60 * DEG) rollCmd = -bank * .9 * rollAuth
+    else rollCmd += -this.beta * 2.2 * rollAuth
     // Asymmetric wing damage induces a roll.
     rollCmd += (this.health.wingR - this.health.wingL) / 100 * .6
     this.omega.z = approach(this.omega.z, -rollCmd, 3 + 6 * rollAuth, dt)

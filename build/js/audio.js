@@ -22,6 +22,11 @@ const Sound = (() => {
         // Jet crackle: dense short bursts of noise (each ~0.5-2 ms, decaying), not single-sample spikes.
         if (Math.random() < .0035) { pop = (.35 + Math.random() * .65) * (Math.random() < .5 ? -1 : 1); popK = Math.exp(-1 / (ctx.sampleRate * (.0004 + Math.random() * .0012))) }
         raw[i] = pop * (.5 + .5 * w) + w * .03; pop *= popK
+      } else if (kind === 'tear') {
+        // Exhaust roughness: noise with a fast-wandering (~40 Hz) random envelope - the rough "tearing"
+        // of afterburner noise from behind, without any impulses (impulses were heard as ticking).
+        b0 += ((Math.random() < .5 ? 0 : 1) - b0) * .006; b1 += (b0 - b1) * .006
+        raw[i] = w * (.35 + 1.3 * b1)
       }
     }
     const b = ctx.createBuffer(1, len, ctx.sampleRate), d = b.getChannelData(0)
@@ -36,14 +41,16 @@ const Sound = (() => {
 
   function makePanner(ref) {
     const p = ctx.createPanner()
-    p.panningModel = save.quality >= 2 ? 'HRTF' : 'equalpower'; p.distanceModel = 'inverse'
+    // Equal-power panning: Chrome's HRTF panner swaps ear filters as a fast source moves, which was
+    // heard as a stream of ticks behind a receding jet (striped spectrum after every flyby).
+    p.panningModel = 'equalpower'; p.distanceModel = 'inverse'
     p.refDistance = ref; p.rolloffFactor = ref >= 100 ? .8 : 1; p.maxDistance = 40000
     return p
   }
   // Ground reflection: an image source below the ground (second delay + panner). Interference
   // between the direct and reflected sound gives the sweeping 'phasing' of a real flyby.
   function addReflection(node, dest) {
-    node.rGain = gain(.28); node.rF = filter('lowpass', 1800, .5); node.delay2 = ctx.createDelay(8); node.pan2 = makePanner(40)
+    node.rGain = gain(.28); node.rF = filter('lowpass', 1800, .5); node.delay2 = ctx.createDelay(MAXD); node.pan2 = makePanner(40)
     chain(node.absorb, node.rF, node.rGain, node.delay2, node.pan2, dest)
   }
   let camRef = null, lastView = null, camJump = false, echo = null, echoIn = null, echoOut = null
@@ -56,12 +63,18 @@ const Sound = (() => {
   // the closing speed so the glide tracks a moving source without lag. Re-planning a ramp from an
   // estimated value each frame (the old way) left tiny steps in the delay: ~9 clicks/s in flybys.
   const TC = .08
+  // Propagation delay for a distance: exact (d / c) up to 2 km, then growing ever more slowly towards
+  // ~10 s. A hard cap (the old 7.5 s, ~2.6 km) froze the Doppler shift beyond it, so the pitch jumped by
+  // ~70% the moment a jet crossed 2.6 km; with a smooth knee the pitch eases instead.
+  const MAXD = 10.2
+  const delayFor = d => (d < 2000 ? d : 2000 + 1400 * Math.tanh((d - 2000) / 1400)) / SOUND
+  const delaySlope = d => d < 2000 ? 1 : 1 - Math.tanh((d - 2000) / 1400) ** 2
   function trackDelay(node, key, param, target, slope, hard, t) {
     const st = node[key] || (node[key] = {})
     if (hard || st.cur == null) { param.cancelScheduledValues(t); param.setValueAtTime(target, t); st.cur = st.tgt = target; st.t = t; return }
     st.cur += (st.tgt - st.cur) * (1 - Math.exp(-max(0, t - st.t) / TC))
     // Delay may shrink at most ~0.9 s per second (a source closing near the speed of sound).
-    st.tgt = max(clamp(target + slope * TC, .0005, 7.9), st.cur - .9 * TC); st.t = t
+    st.tgt = max(clamp(target + slope * TC, .0005, MAXD - .1), st.cur - .9 * TC); st.t = t
     param.setTargetAtTime(st.tgt, t, TC)
   }
   // Physical propagation: delay = distance / c. Changing the delay continuously produces the
@@ -71,15 +84,15 @@ const Sound = (() => {
     snap = snap || camJump
     const vr = node.lastD == null || snap ? 0 : (d - node.lastD) / max(dt, 1e-3)
     node.vr = (node.vr || 0) * .8 + (isFinite(vr) ? vr : 0) * .2
-    const target = min(7.5, d / SOUND), hard = snap || node.lastD == null
-    trackDelay(node, 'dl1', node.delay.delayTime, target, node.vr / SOUND, hard, t)
+    const target = delayFor(d), hard = snap || node.lastD == null
+    trackDelay(node, 'dl1', node.delay.delayTime, target, node.vr * delaySlope(d) / SOUND, hard, t)
     node.lastD = d
     if (node.delay2) {
       const gy = World.surfaceAt(cam.position.x, cam.position.z)
       const ry = 2 * gy - src.pos.y, d2 = Math.hypot(src.pos.x - cam.position.x, ry - cam.position.y, src.pos.z - cam.position.z)
-      const t2 = min(7.5, d2 / SOUND), h2 = hard || !node.dl2
+      const t2 = delayFor(d2), h2 = hard || !node.dl2
       const vr2 = h2 || node.lastD2 == null ? 0 : (d2 - node.lastD2) / max(dt, 1e-3); node.vr2 = (node.vr2 || 0) * .8 + (isFinite(vr2) ? vr2 : 0) * .2; node.lastD2 = d2
-      trackDelay(node, 'dl2', node.delay2.delayTime, t2, node.vr2 / SOUND, h2, t)
+      trackDelay(node, 'dl2', node.delay2.delayTime, t2, node.vr2 * delaySlope(d2) / SOUND, h2, t)
       const p2 = node.pan2
       if (p2.positionX) { p2.positionX.setTargetAtTime(src.pos.x, t, .02); p2.positionY.setTargetAtTime(ry, t, .02); p2.positionZ.setTargetAtTime(src.pos.z, t, .02) }
       // Reflection fades when the source is high above (grazing angle gets steep, ground absorbs).
@@ -105,7 +118,7 @@ const Sound = (() => {
     ctx = new (window.AudioContext || window.webkitAudioContext)()
     comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4; comp.attack.value = .004; comp.release.value = .25
     master = gain(save.volume); master.connect(comp); comp.connect(ctx.destination)
-    for (const k of ['white', 'pink', 'brown', 'crackle']) buffers[k] = noiseBuffer(k)
+    for (const k of ['white', 'pink', 'brown', 'crackle', 'tear']) buffers[k] = noiseBuffer(k)
     const len = ctx.sampleRate * 3.6, ir = ctx.createBuffer(2, len, ctx.sampleRate)
     for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let lp = 0; for (let i = 0; i < len; i++) { const t = i / ctx.sampleRate; lp += (Math.random() * 2 - 1 - lp) * .18; d[i] = lp * Math.exp(-t / 1.05) * (t < .06 ? t / .06 : 1) * (1 + .6 * Math.exp(-pow((t - .35) / .08, 2))) } }
     echo = ctx.createConvolver(); echo.buffer = ir; echoIn = gain(1); echoOut = gain(1.6); chain(echoIn, filter('lowpass', 2200, .5), echo, echoOut, master)
@@ -115,7 +128,7 @@ const Sound = (() => {
   function buildEngine(spec) {
     stopEngine()
     const twin = spec.engines === 2, e = { spec, nodes: [] }
-    const white = loop(buffers.white), pink = loop(buffers.pink, .9), brown = loop(buffers.brown), crackle = loop(buffers.crackle)
+    const white = loop(buffers.white), pink = loop(buffers.pink, .9), brown = loop(buffers.brown), crackle = loop(buffers.tear)
     e.nodes.push(white, pink, brown, crackle)
     // Two radiators: inlet (fan/compressor whine, forward) and exhaust (jet noise, aft).
     e.out = gain(1); e.out.connect(master)
@@ -125,12 +138,12 @@ const Sound = (() => {
     // External path: directivity -> air absorption -> propagation delay (Doppler) -> 3D panner.
     e.gF = gain(1); e.gA = gain(1); e.front.connect(e.gF); e.aft.connect(e.gA)
     e.absorb = filter('lowpass', 18000, .5); e.gF.connect(e.absorb); e.gA.connect(e.absorb)
-    e.delay = ctx.createDelay(8); e.pan = makePanner(110); e.ext = gain(0)
+    e.delay = ctx.createDelay(MAXD); e.pan = makePanner(110); e.ext = gain(0)
     chain(e.absorb, e.delay, e.pan, e.ext, e.out)
     e.echo = gain(0); e.delay.connect(e.echo); e.echo.connect(echoIn)
     addReflection(e, e.ext)
     // Exhaust crackle heard outside, behind the jet (shock-associated noise).
-    e.crkX = gain(0); e.crkXF = filter('highpass', 700, .6); chain(crackle, e.crkXF, e.crkX, e.gA)
+    e.crkX = gain(0); e.crkXF = filter('bandpass', 1600, .5); chain(crackle, e.crkXF, e.crkX, e.gA)
     e.airExt = gain(0); e.airExt.connect(e.absorb)
     e.lastD = null; e.vr = 0; e.boomArmed = false
     // Combustion roar: deep, broadband.
@@ -294,7 +307,7 @@ const Sound = (() => {
       else P(eng.ext.gain, ext, .05)
       P(eng.cock.gain, inCockpit ? 1 : 0, .05); P(eng.windC.gain, inCockpit ? 1 : 0, .05)
       P(eng.gF.gain, pr.front, .05); P(eng.gA.gain, pr.aft, .05)
-      P(eng.crkX.gain, inCockpit ? 0 : (smooth(.9, 1, a.rpm) * .25 + a.ab * .6) * pr.silent, .05)
+      P(eng.crkX.gain, inCockpit ? 0 : (smooth(.9, 1, a.rpm) * .12 + a.ab * .3) * pr.silent, .05)
       P(eng.airExt.gain, inCockpit ? 0 : .5, .05)
       P(eng.echo.gain, inCockpit ? 0 : .09 * echoLevel(pr.d) * pr.silent * (.4 + .6 * pr.aft), .25)
     }
@@ -318,8 +331,8 @@ const Sound = (() => {
     eng.buzzO.frequency.setTargetAtTime(45 + 75 * rpm, t, .1)
     P(eng.buzz.gain, .05 * rpm * (inCockpit ? .6 : 1))
     // Afterburner flutter: a slow random drift (a new random gain every frame was a frame-rate rattle).
-    eng.flut = (eng.flut || 0) * exp(-dt * 6) + (Math.random() - .5) * min(1, dt * 6) * 2.2
-    P(eng.ab.gain, (inCockpit ? .9 : 2.1) * ab * (1 + clamp(eng.flut, -.5, .5) * .35), .12)
+    eng.flut = (eng.flut || 0) * exp(-dt * 2) + (Math.random() - .5) * min(1, dt * 2) * 2.2
+    P(eng.ab.gain, (inCockpit ? .9 : 2.1) * ab * (1 + clamp(eng.flut, -.5, .5) * .16), .25)
     P(eng.ab2.gain, (inCockpit ? .4 : 1.1) * ab, .05)
     P(eng.cr.gain, (inCockpit ? .08 : .5) * ab)
     // Air: wind roar grows with dynamic pressure; AoA and sideslip make it rougher.
@@ -364,7 +377,7 @@ const Sound = (() => {
       s.f = filter('bandpass', 450, .55); s.g = gain(0); s.abF = filter('lowpass', 260, .6); s.abG = gain(0); s.wg = gain(0)
       s.gA = gain(1); s.gF = gain(1)
       chain(s.aftSrc, s.f, s.g, s.gA); chain(s.abSrc, s.abF, s.abG, s.gA); chain(s.wo, s.wg, s.gF)
-      s.absorb = filter('lowpass', 18000, .5); s.delay = ctx.createDelay(8); s.pan = makePanner(110); s.out = gain(1)
+      s.absorb = filter('lowpass', 18000, .5); s.delay = ctx.createDelay(MAXD); s.pan = makePanner(110); s.out = gain(1)
       s.gA.connect(s.absorb); s.gF.connect(s.absorb); chain(s.absorb, s.delay, s.pan, s.out, master)
       addReflection(s, s.out)
       s.echo = gain(0); s.delay.connect(s.echo); s.echo.connect(echoIn)
