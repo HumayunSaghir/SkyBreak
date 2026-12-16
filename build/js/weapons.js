@@ -98,9 +98,15 @@ const Weapons = (() => {
     for (let p = 0; p < pairs; p++) for (const s of [-1, 1]) decoys.push({ type: 'flare', pos: a.pos.clone(), vel: a.vel.clone(), t: 0, owner: a, side: s, wait: p * .2 + (s > 0 ? .04 : 0), ejected: false })
     decoys.push({ type: 'chaff', pos: a.pos.clone(), vel: a.vel.clone().multiplyScalar(.3), t: 0, owner: a })
     // Each missile tracking this aircraft may be seduced.
+    const salvo = decoys.filter(x => x.type === 'flare' && x.owner === a && x.t === 0)
     for (const m of missiles) {
       if (m.target !== a || m.dead) continue
       const d = m.pos.distanceTo(a.pos)
+      if (!a.ai) {
+        const r = _v1.copy(a.pos).sub(m.pos), vc = -_v2.copy(a.vel).sub(m.vel).dot(r) / max(1, d)
+        if (d < 4500 || (vc > 50 && d / vc < 6)) { m.target = { decoy: salvo[floor(Math.random() * salvo.length)] }; m.decoyed = true }
+        continue
+      }
       if (m.kind === 'ir' && d < 5000) {
         const modern = ['f22', 'f35', 'su57', 'j20', 'j35', 'typhoon', 'rafale', 'gripen', 'f16c', 'fa18e'].includes(m.owner.spec.id)
         if (Math.random() < (modern ? .22 : .42) * (a.ab > .1 ? .5 : 1) * (m.player ? .3 : 1)) { m.target = { decoy: decoys.at(-2) } }
@@ -231,7 +237,7 @@ const Weapons = (() => {
         const rel = vr.clone().multiplyScalar(dt), tc = clamp(-r.dot(rel) / max(1e-6, rel.lengthSq()), 0, 1)
         const miss = r.clone().addScaledVector(rel, tc).length()
         if (miss < def.fuze && m.target && !m.target.decoy) { detonate(m, miss, camPos, onEvent); return }
-        if (m.target && m.target.decoy && dist < 15) { detonate(m, 99, camPos, onEvent); return }
+        if (m.target && m.target.decoy && dist < 25) { detonate(m, 99, camPos, onEvent); return }
       }
     }
     // Turning capability falls with dynamic pressure.

@@ -232,14 +232,14 @@ const HUD = (() => {
       panel(qx, qy, qw, qh)
       text(w.label, qx + 12, qy + 22, 13, 'left', WHITE)
       text('GUN ' + a.stores.gun + '  IR ' + a.stores.ir + '  RDR ' + a.stores.rdr, qx + 12, qy + 42, 11, 'left', 'rgba(232,240,246,.75)')
-      text('FLR ' + a.stores.flares + '  CHF ' + a.stores.chaff, qx + 12, qy + 60, 11, 'left', 'rgba(232,240,246,.75)')
+      text((a.flareCD > 0 ? 'FLR ' + Math.ceil(a.flareCD) + 's' : 'FLR READY'), qx + 12, qy + 60, 11, 'left', a.flareCD > 0 ? AMBER : 'rgba(232,240,246,.75)')
       if (w.status) text(w.status, qx + qw - 12, qy + 60, 12, 'right', w.statusColor || '#59d98a')
     } else {
       const thr = min(1, a.input.throttle)
       text((a.ab > .05 ? 'AB ' + round(a.ab * 100) : 'THR ' + round(thr * 100)) + '%  FUEL ' + round(a.fuel), 12, 18, 11, 'left', a.ab > .05 ? AMBER : WHITE)
       text((a.gear > .98 ? 'GEAR DN' : a.gear > .02 ? 'GEAR ···' : 'GEAR UP') + (a.flaps > .5 ? '  FLAPS' : '') + (a.airbrake > .3 ? '  SPDBRK' : ''), 12, 33, 11, 'left', a.gear > .02 && a.gear < .98 ? AMBER : WHITE)
       text(w.label + (w.status ? '  ' + w.status : ''), W - 12, 66, 11, 'right', w.statusColor || WHITE)
-      text('IR ' + a.stores.ir + ' RDR ' + a.stores.rdr + ' FLR ' + a.stores.flares, W - 12, 81, 11, 'right', WHITE)
+      text('IR ' + a.stores.ir + ' RDR ' + a.stores.rdr + ' ' + (a.flareCD > 0 ? 'FLR ' + Math.ceil(a.flareCD) + 's' : 'FLR READY'), W - 12, 81, 11, 'right', WHITE)
     }
   }
 
@@ -249,12 +249,14 @@ const HUD = (() => {
     for (const t of s.contacts) {
       if (t.crashed) continue
       const sp = pointToScreen(t.pos, cam), dist = t.pos.distanceTo(a.pos), locked = t === s.locked
-      const col = locked ? AMBER : GREEN
+      const ready = t === s.weapon.ready, col = ready ? RED : locked ? AMBER : GREEN
       if (sp.front && sp.x > 8 && sp.x < W - 8 && sp.y > 8 && sp.y < H - 8) {
         setStroke(col, 1.6)
         const r = clamp(2400 / dist * 14, 9, 22)
-        if (locked) {
+        if (locked || ready) {
+          if (ready) g.lineWidth = 2.4
           g.strokeRect(sp.x - r, sp.y - r, r * 2, r * 2)
+          if (ready) text('LOCKED', sp.x, sp.y + r + 28, 11, 'center', RED)
           line(sp.x - r - 6, sp.y, sp.x - r, sp.y); line(sp.x + r, sp.y, sp.x + r + 6, sp.y)
           text(t.spec.name.split(' ')[0], sp.x, sp.y - r - 7, 11, 'center', col)
         } else { g.beginPath(); g.moveTo(sp.x, sp.y - r); g.lineTo(sp.x + r, sp.y); g.lineTo(sp.x, sp.y + r); g.lineTo(sp.x - r, sp.y); g.closePath(); g.stroke() }
@@ -285,7 +287,7 @@ const HUD = (() => {
     if (w.mode === 'ir') {
       const tg = w.seekerTarget
       const p = tg ? pointToScreen(tg.pos, cam) : dirToScreen(a.axis(FWD, new V3()), cam)
-      setStroke(w.seeker === 2 ? AMBER : GREEN, 1.6)
+      setStroke(w.seeker === 2 ? RED : GREEN, w.seeker === 2 ? 2.2 : 1.6)
       g.beginPath(); g.arc(p.x, p.y, w.seeker === 2 ? 18 : 26, 0, TAU); g.stroke()
     }
     for (const m of s.threats) {
@@ -309,6 +311,7 @@ const HUD = (() => {
     const warn = []
     if (s.warn.pullUp) warn.push(['PULL UP', RED])
     if (s.warn.stall) warn.push(['STALL', RED])
+    if (s.warn.deployFlares) warn.push([a.flareCD > 0 ? 'FLARES RELOADING' : Input.touch ? 'DEPLOY FLARES — FLR' : 'DEPLOY FLARES — F', RED])
     if (s.warn.missile) warn.push(['MISSILE', RED])
     else if (s.warn.locked) warn.push(['LOCK', AMBER])
     if (s.warn.gear) warn.push(['GEAR', AMBER])

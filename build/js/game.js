@@ -320,7 +320,10 @@ const Game = (() => {
       Sound.fx.click()
     }
     if (Input.take('lock')) lockTarget(true)
-    if (Input.take('flare')) { if (Weapons.dispense(a)) Sound.fx.flare() }
+    if (Input.take('flare')) {
+      if (a.flareCD > 0) HUD.message('Flares reloading — ' + Math.ceil(a.flareCD) + ' s', '#ffc24a', 1)
+      else { a.stores.flares = max(a.stores.flares, 6); if (Weapons.dispense(a)) { Sound.fx.flare(); a.flareCD = 5; a.stores.flares = 6; a.stores.chaff = max(a.stores.chaff, 6) } }
+    }
     if (Input.take('eject') && (a.health.hull < 60 || a.fire)) { HUD.message('EJECT! EJECT!', '#ff4a3a', 3); a.crash('Ejected', true); S.ejected = true }
     if (Input.take('fire') && S.weapon !== 'gun') fireMissile()
   }
@@ -489,6 +492,7 @@ const Game = (() => {
       gear: !a.onGround && !a.gearDown && agl < 180 && a.ias < 110 && a.vel.y < -1,
       bingo: a.fuel < a.spec.fuel * .12,
       missile: threats.some(m => m.pos.distanceTo(a.pos) < 15000),
+      deployFlares: threats.some(m => { const r = _v2.copy(a.pos).sub(m.pos), d = r.length(), vc = -_v3.copy(a.vel).sub(m.vel).dot(r) / max(1, d); return vc > 50 && d / vc < 5.5 }),
       locked: S.enemies.some(e => !e.a.crashed && e.pilot.radarLocked),
       radarLock: S.weapon === 'rdr' && S.locked && Weapons.canRadarLock(a, S.locked),
       seeker: S.weapon === 'ir' && a.stores.ir > 0 ? (S.seekerState || 0) : 0
@@ -553,11 +557,18 @@ const Game = (() => {
     const gunOn = S.weapon === 'gun' && Input.state.fire && !a.crashed && a.stores.gun > 0
     if (gunOn) { Weapons.fireGun(a, dt); Sound.startGun(a.gunDef.rate) } else Sound.stopGun()
     S.gunFiring = gunOn
+    if (a.flareCD > 0) a.flareCD = max(0, a.flareCD - dt)
     // Sensors.
     if (S.locked && (S.locked.crashed || S.locked.pos.distanceTo(a.pos) > 70000)) S.locked = null
     if (!S.locked && S.enemies.some(e => !e.a.crashed)) lockTarget(false)
     const st = S.weapon === 'ir' ? seekerTarget() : null
     S.seekerTarget = st; S.seekerState = st ? Weapons.irSeeker(a, st) : 0
+    // Target the selected missile can hit right now (red box + lock tone).
+    let shoot = null
+    if (S.weapon === 'ir' && a.stores.ir > 0 && S.seekerState === 2) shoot = st
+    else if (S.weapon === 'rdr' && a.stores.rdr > 0 && S.locked && Weapons.canRadarLock(a, S.locked)) { const d = S.locked.pos.distanceTo(a.pos); if (d < MISSILE.rdr.range && d > MISSILE.rdr.minRange * .5) shoot = S.locked }
+    if (shoot && shoot !== S.shootTarget) Sound.fx.beep(1650, .09)
+    S.shootTarget = shoot
     const all = [a, ...S.enemies.map(e => e.a)]
     Weapons.update(dt, all, camera.position, ev => { if (ev.target === a) { S.cam.shake = .4; HUD.message('MISSILE HIT', '#ff4a3a', 2) } })
     Effects.update(dt, camera.position, Weapons.bulletHit(all))
@@ -714,6 +725,7 @@ const Game = (() => {
     if (w === 'ir') { weapon.status = S.seekerState === 2 ? 'TONE · SHOOT' : S.seekerState === 1 ? 'SEEKING' : 'NO TGT'; weapon.statusColor = S.seekerState === 2 ? '#ffc24a' : undefined }
     if (w === 'rdr') { const ok = S.locked && Weapons.canRadarLock(a, S.locked); const d = ok ? S.locked.pos.distanceTo(a.pos) : 0; weapon.status = !ok ? 'NO LOCK (T)' : d < MISSILE.rdr.range ? 'IN RNG ' + fmt.dist(d) : 'OUT OF RNG'; weapon.statusColor = ok && d < MISSILE.rdr.range ? '#ffc24a' : undefined }
     if (w === 'gun' && S.locked) weapon.status = 'RNG ' + fmt.dist(S.locked.pos.distanceTo(a.pos))
+    weapon.ready = S.shootTarget
     return {
       player: a, camera, view: S.view, weapon, locked: S.locked, contacts: S.enemies.map(e => e.a), threats: Weapons.threatsTo(a),
       warn: warnings(a), ils: computeILS(a), banner: S.mode === 'combat' && S.stage > 0 ? { title: 'STAGE ' + S.stage, sub: S.stageState === 'fight' ? (S.enemies.filter(e => !e.a.crashed).length + S.queue.length) + ' bandits left' : S.stageState === 'announce' ? 'bandits inbound' : 'stage cleared' } : null, radarRange: w === 'rdr' ? 40000 : 20000, fps: save.fps ? fps : 0
