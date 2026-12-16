@@ -13,8 +13,7 @@ const { chromium } = require('playwright'), path = require('path'), { pathToFile
   await p.screenshot({ path: path.join(__dirname, 'eco-menu.jpg') })
   await p.click('#fly'); await p.waitForTimeout(300); out.push('after buy: ' + JSON.stringify(await st()))
   await p.evaluate(() => { save.aircraft = 'rafale'; store() }); await p.click('#nextAc'); await p.click('#prevAc'); out.push('rafale: ' + JSON.stringify(await st()))
-  await p.click('#adUnlock'); await p.waitForTimeout(200); out.push('1 ad: ' + JSON.stringify(await st()))
-  await p.click('#adUnlock'); await p.waitForTimeout(200); out.push('2 ads: ' + JSON.stringify(await st()))
+  await p.click('#adUnlock'); await p.waitForTimeout(200); out.push('1 ad (trial): ' + JSON.stringify(await st()))
   // Revive in combat.
   await p.evaluate(() => Game.start({ aircraft: 'f16c', mode: 'combat', map: 0, time: 1, weather: 0, assisted: true, difficulty: 1 }))
   const r = await p.evaluate(async () => {

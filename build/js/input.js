@@ -5,7 +5,7 @@ const Input = (() => {
   const axes = { pitch: 0, roll: 0, yaw: 0 }
   const state = { throttle: 0, brake: false, fire: false, look: { x: 0, y: 0 }, zoom: 0 }
   let detentHold = 0, touchStick = null, touchThrottle = null, gamepadActive = false, enabled = false
-  const touch = matchMedia('(pointer:coarse)').matches
+  let touch = matchMedia('(pointer:coarse)').matches
 
   const codeMap = {
     KeyW: 'push', ArrowUp: 'push', KeyS: 'pull', ArrowDown: 'pull', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
@@ -105,5 +105,5 @@ const Input = (() => {
   function take(action) { const had = pressed.has(action); pressed.delete(action); return had }
   function clearPressed() { pressed.clear() }
   function press(a) { pressed.add(a) }
-  return { axes, state, keys, poll, take, press, clearPressed, setupTouch, touch, set enabled(v) { enabled = v }, get gamepad() { return gamepadActive } }
+  return { axes, state, keys, poll, take, press, clearPressed, setupTouch, get touch() { return touch }, setTouch(v) { touch = !!v }, set enabled(v) { enabled = v }, get gamepad() { return gamepadActive } }
 })()

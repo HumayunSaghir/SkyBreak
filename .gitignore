@@ -7,3 +7,4 @@ release/
 !build/**/*.jpg
 .claude/
 .env
+!launch/covers/*

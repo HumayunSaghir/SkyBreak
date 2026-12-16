@@ -107,6 +107,7 @@ const Game = (() => {
   // lowers the default quality one step for next time (unless the player picked it by hand).
   let dynScale = 1, dynWin = [0, 0], dynGood = 0, dynLow = 0
   function dynRes(rawDt) {
+    if (window.__fixedRes) return // capture tools (dev/video.cjs) keep full resolution
     if (state !== 'flying') { dynWin[0] = dynWin[1] = 0; return }
     dynWin[0] += rawDt; dynWin[1]++
     if (dynWin[0] < 1.5) return
@@ -230,7 +231,7 @@ const Game = (() => {
     Portal.gameplay(true)
     resize()
     HUD.message(opts.mode === 'landing' ? 'Final approach · follow the ILS' : opts.mode === 'combat' ? 'Scramble! Take off — bandits expected' : 'Cleared for take-off, runway 36', '#59ff8a', 5)
-    if (!('ontouchstart' in window)) HUD.message('Shift / Z throttle · Space fire · R weapon · T lock · G gear', '#cfe8ff', 7)
+    if (!Input.touch) HUD.message('Shift / Z throttle · Space fire · R weapon · T lock · G gear', '#cfe8ff', 7)
     save.flights++; store()
   }
 
@@ -352,7 +353,7 @@ const Game = (() => {
     if (Input.take('pause')) return pause()
     if (Input.take('camera')) { const v = ['chase', 'cockpit', 'orbit', 'flyby']; S.view = v[(v.indexOf(S.view) + 1) % v.length]; S.cam.flyby = null; Input.state.look.x = Input.state.look.y = 0; HUD.message('View: ' + S.view, '#59ff8a', 1.2) }
     if (Input.take('hud')) HUD.visible = !HUD.visible
-    if (Input.take('mute')) Sound.setMuted(!Sound.muted)
+    if (Input.take('mute')) { if (Portal.cgMuted) HUD.message('Sound is muted in the CrazyGames settings', '#cfe8ff', 2); else Sound.setMuted(!Sound.muted) }
     if (a.crashed) return
     if (Input.take('gear')) {
       if (a.onGround) HUD.message('Gear handle locked on the ground', '#ffc24a', 2)
@@ -702,7 +703,7 @@ const Game = (() => {
   }
 
   // ---- Revive (combat, once per run, rewarded ad) ----
-  function canRevive() { return S.mode === 'combat' && !S.success && !S.revived && S.stage > 0 && !S.ejectedByChoice }
+  function canRevive() { return Portal.rewardOK && S.mode === 'combat' && !S.success && !S.revived && S.stage > 0 && !S.ejectedByChoice }
   function offerRevive() {
     S.result = 'revive'
     UI.revive(S.stage, async () => {
@@ -743,7 +744,7 @@ const Game = (() => {
   let autoPaused = false
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
-      if (state === 'flying') { state = 'paused'; autoPaused = true; Sound.suspend(); Portal.gameplay(false); Input.enabled = false }
+      if (state === 'flying') { state = 'paused'; autoPaused = true; Sound.suspend(); Portal.gameplay(false, true); Input.enabled = false }
       else Sound.suspend()
     } else {
       last = performance.now()

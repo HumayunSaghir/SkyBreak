@@ -34,7 +34,7 @@ const save = {
   tutorialDone: false
 }
 try { Object.assign(save, JSON.parse(localStorage.getItem('skybreak2') || '{}')) } catch (e) { }
-function store() { try { localStorage.setItem('skybreak2', JSON.stringify(save)) } catch (e) { } }
+function store() { const j = JSON.stringify(save); try { localStorage.setItem('skybreak2', j) } catch (e) { } if (typeof Portal !== 'undefined') Portal.persist(j) }
 
 // Canvas texture helper.
 function canvasTexture(w, h, draw, srgb = true) {

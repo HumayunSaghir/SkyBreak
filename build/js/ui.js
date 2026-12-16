@@ -119,9 +119,10 @@ const UI = (() => {
     fb.innerHTML = !locked ? `<span>Launch</span>${Input.touch ? '' : '<kbd>Enter</kbd>'}`
       : can ? `<span>Unlock · ${coinFmt(cost)} coins<small>You have ${coinFmt(save.coins)} coins</small></span>${LOCK}`
       : `<span>${coinFmt(cost)} coins to unlock<small>You have ${coinFmt(save.coins)} · earn coins in Combat, landings and flights</small></span>${LOCK}`
-    const ab = $('#adUnlock'), need = adsToUnlock(a.id), got = min(need, (save.adProg || {})[a.id] || 0)
-    ab.hidden = !locked
-    if (locked) ab.innerHTML = `<span>▶ Watch ${need - got > 1 ? (need - got) + ' ads' : 'ad'} to unlock<small>Free · progress is saved</small></span><span class="pips">${Array.from({ length: need }, (_, i) => '<i class="' + (i < got ? 'on' : '') + '"></i>').join('')}</span>`
+    const ab = $('#adUnlock'), trial = sel.trial === a.id
+    ab.hidden = !locked || !Portal.rewardOK
+    if (locked && trial) { fb.classList.remove('locked', 'buy'); fb.innerHTML = `<span>Launch trial flight<small>One flight in the ${a.name} · unlock it for good with coins</small></span>${Input.touch ? '' : '<kbd>Enter</kbd>'}`; ab.hidden = true }
+    else if (locked) ab.innerHTML = adUnlocks(a.id) ? `<span>🎬 Watch an ad to unlock<small>Free · yours to keep</small></span>` : `<span>🎬 Watch an ad to try it<small>Free · fly it for one flight</small></span>`
     fleet()
     Game.showPreview(a.id)
   }
@@ -165,13 +166,17 @@ const UI = (() => {
   async function fly() {
     Sound.init()
     const id = save.aircraft
-    if (!isUnlocked(id)) {
+    const trial = !isUnlocked(id) && sel.trial === id
+    if (!isUnlocked(id) && !trial) {
       const cost = JET_COST[id]
-      if (save.coins < cost) return toast(`Need ${coinFmt(cost - save.coins)} more coins — or watch ads to unlock`)
+      if (save.coins < cost) return toast(`Need ${coinFmt(cost - save.coins)} more coins`)
       save.coins -= cost; unlockJet(id, coinFmt(cost) + ' coins spent')
       return
     }
-    await Portal.commercialBreak()
+    if (trial) sel.trial = null
+    // No ad before the very first flight of a visit: players land in gameplay straight away.
+    if (sel.flown) await Portal.commercialBreak()
+    sel.flown = true
     if (sel.mode === 'school' && !['f16c', 'mig29', 'm2000', 'jf17', 'mig21', 'f4e'].includes(id) && !save.tutorialDone) toast('Tip: flight school works with any aircraft')
     Game.start({ aircraft: id, mode: sel.mode, map: save.map, time: save.time, weather: save.weather, assisted: save.model === 'assisted', difficulty: save.difficulty })
   }
@@ -180,10 +185,10 @@ const UI = (() => {
     Sound.init()
     const id = save.aircraft; if (isUnlocked(id)) return
     const ok = await Portal.rewarded()
-    if (!ok) return toast('Ad not available right now — try again in a moment')
-    save.adProg = save.adProg || {}; save.adProg[id] = (save.adProg[id] || 0) + 1; store()
-    if (save.adProg[id] >= adsToUnlock(id)) unlockJet(id, 'thanks for watching')
-    else { toast(`${save.adProg[id]} of ${adsToUnlock(id)} ads watched`); showAircraft() }
+    if (!ok) { showAircraft(); return toast(Portal.rewardOK ? 'No ad available right now — try again in a moment' : 'Ads are not available right now') }
+    Sound.fx.beep && Sound.fx.beep(1320, .12)
+    if (adUnlocks(id)) unlockJet(id, 'thanks for watching')
+    else { sel.trial = id; showAircraft(); toast(`${AIRCRAFT_BY_ID[id].name} ready for a trial flight`, 2500) }
   }
 
   // Combat revive: offered once per run when the player goes down mid-stage.
@@ -191,7 +196,7 @@ const UI = (() => {
     let left = 9, done = false
     const finish = f => { if (done) return; done = true; clearInterval(h); dlg.close(); f() }
     open(`<div class="revive"><h2>Shot down in stage ${stage}</h2><p style="color:#c7d3df">Watch a short ad to get back in the fight: full repair, rearmed, same stage.</p><div class="big" id="rvT">${left}</div>
-      <div class="actions" style="justify-content:center"><button id="rvNo">No thanks</button><button class="primary" id="rvYes">▶ Revive</button></div></div>`, () => {
+      <div class="actions" style="justify-content:center"><button id="rvNo">No thanks</button><button id="rvYes">🎬 Revive</button></div></div>`, () => {
       $('#rvYes').onclick = () => finish(onYes); $('#rvNo').onclick = () => finish(onNo)
     })
     dlg.oncancel = e => e.preventDefault()
@@ -281,10 +286,10 @@ const UI = (() => {
       <span>Landings</span><b>${r.landings}</b><span>Softest touchdown</span><b>${best}</b>
       <span>Peak G</span><b>${r.gPeak.toFixed(1)} G</b><span>XP earned</span><b>+${r.xp}</b>
       <span>Coins earned</span><b style="color:#ffc24a" id="rCoins">+${coinFmt(r.coins)}</b><span>Total coins</span><b id="rTotal">${coinFmt(save.coins)}</b></div>${unl}
-      <div class="actions">${r.coins > 0 ? '<button id="rDouble">▶ Double coins</button>' : ''}<button id="rMenu">Hangar</button><button class="primary" id="rAgain">Fly again</button></div>`, () => {
-      if ($('#rDouble')) $('#rDouble').onclick = async e => { const b = e.currentTarget; b.disabled = true; const ok = await Portal.rewarded(); if (!ok) { b.disabled = false; return toast('Ad not available right now') } save.coins += r.coins; store(); refreshRank(); $('#rCoins').textContent = '+' + coinFmt(r.coins * 2); $('#rTotal').textContent = coinFmt(save.coins); b.textContent = 'Coins doubled ✓' }
+      <div class="actions"><button id="rMenu">Hangar</button>${isUnlocked(Game.session.opts.aircraft) ? '<button class="primary" id="rAgain">Fly again</button>' : ''}${r.coins > 0 && Portal.rewardOK ? '<button id="rDouble">🎬 Double coins</button>' : ''}</div>`, () => {
+      if ($('#rDouble')) $('#rDouble').onclick = async e => { const b = e.currentTarget; b.disabled = true; const ok = await Portal.rewarded(); if (!ok) { if (Portal.rewardOK) b.disabled = false; else b.remove(); return toast('No ad available right now') } Sound.fx.beep && Sound.fx.beep(1320, .12); save.coins += r.coins; store(); refreshRank(); $('#rCoins').textContent = '+' + coinFmt(r.coins * 2); $('#rTotal').textContent = coinFmt(save.coins); b.textContent = 'Coins doubled ✓' }
       $('#rMenu').onclick = () => { dlg.close(); exitToMenu() }
-      $('#rAgain').onclick = async () => { dlg.close(); const o = Game.session.opts; await Portal.commercialBreak(); Game.start(o) }
+      if ($('#rAgain')) $('#rAgain').onclick = async () => { dlg.close(); const o = Game.session.opts; await Portal.commercialBreak(); Game.start(o) }
     })
     dlg.oncancel = e => e.preventDefault()
   }

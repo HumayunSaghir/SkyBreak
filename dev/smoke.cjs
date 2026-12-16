@@ -24,7 +24,11 @@ const { chromium } = require('playwright'), path = require('path'), { pathToFile
       return { st: Game.state, paused, resumed, bad, alt: Math.round(a.pos.y), ias: Math.round(a.ias), crashed: a.crashed, reason: S.reason || '', hud: !document.querySelector('#flight').hidden }
     })
     await p.waitForTimeout(500)
-    const ok = !r.bad && r.paused === 'paused' && r.resumed === 'flying' && r.hud && errs.length === n0
+    // A passive scripted pilot can be shot down in combat: that is gameplay, not a failure.
+    const shot = mode === 'combat' && r.reason === 'Shot down'
+    const ok = !r.bad && (shot || r.paused === 'paused' && r.resumed === 'flying') && r.hud && errs.length === n0
+    // Leave no dialog (revive offer) open before the next flight.
+    await p.evaluate(() => { const d = document.querySelector('#dlg'); if (d.open) { const no = document.querySelector('#rvNo'); if (no) no.click(); d.open && d.close() } Game.toMenu() }); await p.waitForTimeout(300)
     if (!ok) fails++
     console.log((ok ? 'ok  ' : 'FAIL') + ` ${mode.padEnd(7)} map${map} ${o.aircraft.padEnd(7)} t${o.time} w${o.weather}`, JSON.stringify(r), errs.slice(n0).join(' | '))
     await p.evaluate(() => Game.toMenu()); await p.waitForTimeout(300)

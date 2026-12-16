@@ -228,9 +228,9 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--line);b
 #coins{display:flex;align-items:center;gap:7px;font:600 15px var(--mono);color:var(--amber);padding:5px 12px;border:1px solid var(--line);border-radius:3px;background:rgba(0,0,0,.25)}
 #coins i{font-style:normal;color:#ffd257;text-shadow:0 0 6px #ffb23a88}
 #fly.buy{background:var(--amber);color:#16110a}
-#adUnlock{margin:0;border:0;border-top:1px solid var(--line);background:#14321f;color:#c9f5d6;padding:11px 18px;display:flex;align-items:center;justify-content:space-between;text-align:left;font:600 14px var(--cond);letter-spacing:.14em;text-transform:uppercase}
-#adUnlock:hover{background:#1a4128}
-#adUnlock small{display:block;font:12px var(--cond);letter-spacing:.04em;text-transform:none;color:#9fd5b0;margin-top:2px}
+#adUnlock{margin:0;border:0;border-top:1px solid var(--line);border-radius:0 0 4px 4px;background:#1b2838;color:#d6e4f2;padding:11px 18px;display:flex;align-items:center;justify-content:space-between;text-align:left;font:600 14px var(--cond);letter-spacing:.14em;text-transform:uppercase}
+#adUnlock:hover{background:#243650}
+#adUnlock small{display:block;font:12px var(--cond);letter-spacing:.04em;text-transform:none;color:#9fb4c9;margin-top:2px}
 #adUnlock .pips{display:flex;gap:4px}#adUnlock .pips i{width:14px;height:6px;border-radius:2px;background:#ffffff22}#adUnlock .pips i.on{background:#59ff8a}
 .revive{text-align:center}.revive .big{font:600 44px var(--mono);color:var(--amber);margin:6px 0}
 #adUnlock{padding:9px 18px;font-size:13px}#adUnlock>span:first-child{flex:1;min-width:0}#adUnlock .pips{flex:none;margin-left:12px}
