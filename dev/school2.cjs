@@ -2,7 +2,7 @@
 // small completion reward. node dev/school2.cjs
 const { chromium } = require('playwright'), path = require('path'), { pathToFileURL } = require('url')
 ;(async () => {
-  const b = await chromium.launch({ channel: 'chrome' }); const p = await b.newPage({ viewport: { width: 1280, height: 720 } })
+  const b = await chromium.launch({ channel: 'chrome' }); const mob = !!process.env.MOBILE, ctx = await b.newContext(mob ? { viewport: { width: 846, height: 412 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true } : { viewport: { width: 1280, height: 720 } }), p = await ctx.newPage()
   const errs = []; p.on('pageerror', e => errs.push(e.message))
   await p.addInitScript(() => { if (!sessionStorage.getItem('init')) { sessionStorage.setItem('init', 1); localStorage.setItem('skybreak2', JSON.stringify({ starter: 'rafale', quality: 0, tutorialDone: false, coins: 0, xp: 0 })) } })
   await p.goto(pathToFileURL(path.join(__dirname, '..', 'build', 'index.html')).href); await p.waitForSelector('#menu:not([hidden])', { timeout: 60000 })
@@ -33,13 +33,14 @@ const { chromium } = require('playwright'), path = require('path'), { pathToFile
   const c0 = await p.evaluate(() => save.coins)
   await p.evaluate(async () => { const S = Game.session; S.tutorial = 12; S.tutStep = null; for (let i = 0; i < 300 && !S.drone; i++) { Game._step(1 / 30); await new Promise(r => setTimeout(r, 20)) }
     S.tutorial = 13; S.tutStep = null; S.drone.a.crashed = true; for (let i = 0; i < 5; i++) Game._step(1 / 30) })
-  await p.waitForFunction(() => Game.state === 'over', null, { timeout: 20000 }).catch(() => { })
+  const cont = await p.evaluate(() => [Game.state, Game.session.mode])
+  ok('flight continues in free flight after completion', cont[0] === 'flying' && cont[1] === 'free', JSON.stringify(cont))
+  await p.evaluate(() => Game.toMenu())   // banks the flight's earnings
   const done = await p.evaluate(() => [save.tutorialDone, save.schoolStep, save.coins])
   ok('completion reward is small', done[0] && done[2] - c0 <= 40, 'coins +' + (done[2] - c0) + ', schoolStep reset ' + done[1])
-  await p.evaluate(() => Game.toMenu())
   // 4. Skip button: fresh save, press skip.
   await p.evaluate(() => { save.tutorialDone = false; store() }); await p.reload(); await p.waitForSelector('#menu:not([hidden])')
-  await p.click('#skipSchool'); await p.waitForTimeout(300)
+  if (mob) await p.tap('#skipSchool'); else await p.click('#skipSchool'); await p.waitForTimeout(300)
   ok('skip marks school done and selects Free flight', await p.evaluate(() => save.tutorialDone && document.querySelector('#modeSeg .on').innerText.includes('Free')) && !(await p.isVisible('#skipSchool')))
   console.log(res.join('\n')); console.log(errs.length ? 'ERRORS ' + errs.join(' | ') : 'no errors'); await b.close()
 })()

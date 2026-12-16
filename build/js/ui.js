@@ -295,7 +295,7 @@ const UI = (() => {
     })
   }
 
-  function exitToMenu() { Game.toMenu(); refreshRank(); showAircraft() }
+  function exitToMenu() { Game.toMenu(); if (save.tutorialDone && sel.mode === 'school') { sel.mode = 'free'; mission() } refreshRank(); showAircraft() }
 
   function results(r) {
     const title = r.success ? (r.mode === 'landing' ? 'Good landing!' : 'Mission complete') : r.reason === 'Ejected safely' ? 'Ejected' : 'Mission over'

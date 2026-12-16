@@ -719,6 +719,8 @@ const Game = (() => {
     return !!S.drone
   }
   function tutorialUpdate() {
+    // After completion the message stays a few seconds, then the lesson box goes away.
+    if (S.tutDoneT > 0) { S.tutDoneT -= S.dtLast || 0; if (S.tutDoneT <= 0) $('#tutorial').hidden = true }
     if (S.tutorial < 0 || S.tutorial >= LESSON.length) return
     if (S.prepQ && S.prepQ.length) prepareStep()
     const [text, touch, check, start] = LESSON[S.tutorial], a = S.player
@@ -738,9 +740,11 @@ const Game = (() => {
       if (S.tutorial >= LESSON.length) {
         const first = !save.tutorialDone
         save.tutorialDone = true; save.schoolStep = 0; if (first) { S.xp += 150; S.coins += 20 } store()
-        $('#tutorial').innerHTML = '<small>FLIGHT SCHOOL COMPLETE</small><br>Great flying! <b>You are ready for Combat mode.</b>'
+        // The flight carries on as a free flight: no forced ending, the player keeps flying.
+        S.mode = 'free'; S.opts = { ...S.opts, mode: 'free' }; S.tutorial = -1; S.tutDoneT = 9
+        $('#tutorial').innerHTML = '<small>FLIGHT SCHOOL COMPLETE</small><br>Great flying! <b>You are ready for Combat mode.</b><br>You are now in <b>Free flight</b>: fly anywhere, land back at the base, or pause to exit.'
         HUD.message(first ? 'Flight school complete! +150 XP · +20 coins' : 'Flight school complete!', '#ffc24a', 6)
-        setTimeout(() => end('Ready for combat!', true), 4000)
+        Sound.fx.beep(1400, .2)
       }
     }
   }
