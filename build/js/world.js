@@ -554,6 +554,8 @@ const World = (() => {
     clouds = makeClouds(wx.clouds, quality); scene.add(clouds)
     const cu = clouds.material.uniforms
     cu.lit.value.set(tod.night ? '#3a4255' : '#ffffff').lerp(new T.Color(tod.light), .3); cu.shade.value.set(tod.night ? '#151a26' : wx.clouds > .8 ? '#6f7782' : '#8f9cad').lerp(new T.Color(tod.fog), .25); cu.sunDir.value.copy(sunDir)
+    // Lighting for smoke trails: same sunlit / shadow colours as the clouds.
+    state.smokeLight = { sunDir: sunDir.clone(), lit: cu.lit.value.clone(), shade: cu.shade.value.clone() }
     trees = makeTrees(quality); if (trees) scene.add(trees)
 
     // Wind: constant direction with gusts (turbulence) scaled by weather.

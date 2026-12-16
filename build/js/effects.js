@@ -300,9 +300,9 @@ const Effects = (() => {
   let trails = [], trailNow = 0, trailIndex = null
   const trailMat = () => new T.ShaderMaterial({
     transparent: true, depthWrite: false, side: T.DoubleSide, fog: true,
-    uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { now: { value: 0 }, life: { value: TRAIL_LIFE }, w0: { value: 1.8 }, grow: { value: 1.5 }, alpha: { value: .82 } }]),
+    uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { now: { value: 0 }, life: { value: TRAIL_LIFE }, w0: { value: 1.8 }, grow: { value: 1.5 }, alpha: { value: .82 }, sunDir: { value: new V3(0, 1, 0) }, lit: { value: new T.Color(1, 1, 1) }, shade: { value: new T.Color('#8f9cad') } }]),
     vertexShader: `attribute vec3 tang; attribute float side, birth, dist; uniform float now, w0, grow, life;
-      varying float vSide, vAge, vDist;
+      varying float vSide, vAge, vDist; varying vec3 vN;
       #include <fog_pars_vertex>
       void main(){
         float age = max(0., now - birth);
@@ -312,11 +312,13 @@ const Effects = (() => {
         float w = w0 + grow * age + .04 * age * age;
         p += o * side * w * .5;
         vSide = side; vAge = age / life; vDist = dist;
+        // Normal of the smoke column at this point across the ribbon: toward the viewer in the middle, sideways at the edges.
+        vN = normalize(v * (1. - abs(side)) * .6 + o * side);
         vec4 mvPosition = viewMatrix * vec4(p, 1.);
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
-    fragmentShader: `uniform float alpha; varying float vSide, vAge, vDist;
+    fragmentShader: `uniform float alpha; uniform vec3 sunDir, lit, shade; varying float vSide, vAge, vDist; varying vec3 vN;
       #include <fog_pars_fragment>
       float h(float x){ return fract(sin(x * 12.9898) * 43758.5453); }
       float n1(float x){ float i = floor(x), f = fract(x); f = f * f * (3. - 2. * f); return mix(h(i), h(i + 1.), f); }
@@ -326,8 +328,10 @@ const Effects = (() => {
         float fade = (1. - smoothstep(.0, 1., vAge)) * smoothstep(0., .015, vAge);
         float a = alpha * edge * lumpy * fade;
         if (a < .004) discard;
-        float shade = .82 + .18 * (vSide * .5 + .5);
-        gl_FragColor = vec4(vec3(.93, .93, .94) * shade, a);
+        // Sunlit side white, shadow side blue-grey (sky-lit); thinning old smoke greys toward the shadow tone.
+        float sunK = clamp(dot(normalize(vN), sunDir) * .5 + .5, 0., 1.);
+        vec3 col = mix(shade, lit, sunK * (1. - .35 * vAge));
+        gl_FragColor = vec4(col * .96, a);
         #include <fog_fragment>
       }`
   })
@@ -362,7 +366,8 @@ const Effects = (() => {
   function trailsUpdate(dt) {
     trailNow += dt
     for (let i = trails.length - 1; i >= 0; i--) {
-      const t = trails[i]; t.mesh.material.uniforms.now.value = trailNow
+      const t = trails[i], u = t.mesh.material.uniforms; u.now.value = trailNow
+      const L = World.state.smokeLight; if (L) { u.sunDir.value.copy(L.sunDir); u.lit.value.copy(L.lit); u.shade.value.copy(L.shade) }
       if (t.ended && trailNow - t.endT > TRAIL_LIFE) { scene.remove(t.mesh); t.mesh.geometry.dispose(); t.mesh.material.dispose(); trails.splice(i, 1) }
     }
   }

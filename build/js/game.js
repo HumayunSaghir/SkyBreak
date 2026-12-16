@@ -229,6 +229,8 @@ const Game = (() => {
     const sp = a.spec, rdr = sp.rdr > 0 ? max(sp.rdr, n + 2) : 0
     Object.assign(a.stores, { ir: max(sp.ir, 2 * n + 2 + (rdr ? 0 : n)), rdr, gun: sp.gun, flares: 60, chaff: 60 })
     a.fuel = max(a.fuel, a.spec.fuel * .85)
+    // Field repair between stages: airframe, engine and any fire.
+    for (const k in a.health) a.health[k] = 100; a.fire = 0; a.smoke = 0
     for (const s of S.model.userData.parts.stores) s.visible = !s.userData.lost
   }
   function beginStage(n) {
@@ -237,7 +239,7 @@ const Game = (() => {
     const bag = AIRCRAFT.slice().sort(() => Math.random() - .5)
     S.queue = Array.from({ length: n }, (_, i) => bag[i % bag.length])
     for (const sp of S.queue) Models.ensure(sp.id)
-    if (n > 1) { stageLoadout(S.player, n); HUD.message('Rearmed and refuelled', '#59ff8a', 4) }
+    if (n > 1) { stageLoadout(S.player, n); HUD.message('Rearmed, refuelled and repaired', '#59ff8a', 4) }
     else stageLoadout(S.player, n)
     HUD.message(`STAGE ${n} — ${n} bandit${n > 1 ? 's' : ''} inbound`, '#ffc24a', 6)
     Sound.fx.beep(700, .2)
