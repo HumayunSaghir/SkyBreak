@@ -397,7 +397,10 @@ const HUD = (() => {
     else externalHUD(s, a, cam)
     glowOn(cockpit ? GLOW : 'rgba(0,0,0,.6)', cockpit ? 5 : 3)
     targets(s, a, cam)
-    ils(s, anchor.x, anchor.y, cockpit ? 70 : 64)
+    // ILS needles belong to the pilot's view (centred on the nose); in flyby / orbit views the screen
+    // centre is unrelated to the jet, so only the ILS distance and advice are shown, under the compass.
+    if (cockpit || s.view === 'chase') ils(s, anchor.x, anchor.y, cockpit ? 70 : 64)
+    else if (s.ils) text('ILS ' + fmt.dist(s.ils.dist) + '  ' + s.ils.advice, W / 2, mob ? 92 : 78, 12, 'center', '#ffa3f8')
     glowOff()
     warnings(s, a, mob ? H * .3 : H * .22)
     // Short frames (small portal iframes): the stack grows upward so it never covers the bottom panels.
