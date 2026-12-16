@@ -58,8 +58,9 @@ const Base = (() => {
   const white = paint(8, 8, g => { g.fillStyle = '#f2f2ee'; g.fillRect(0, 0, 8, 8) })
   const yellow = paint(8, 8, g => { g.fillStyle = '#e6b52e'; g.fillRect(0, 0, 8, 8) })
 
+  const boxMat = {}   // one material per colour, so boxes merge into one draw call (see mergeStatic)
   function box(x, y, z, w, h, d, color, solid = true, mat) {
-    const m = new T.Mesh(new T.BoxGeometry(w, h, d), mat || new T.MeshStandardMaterial({ color, roughness: .85 }))
+    const m = new T.Mesh(new T.BoxGeometry(w, h, d), mat || boxMat[color] || (boxMat[color] = new T.MeshStandardMaterial({ color, roughness: .85 })))
     m.position.set(x, y + h / 2, z); m.castShadow = true; m.receiveShadow = true; group.add(m)
     if (solid) solids.push({ min: new V3(x - w / 2, y, z - d / 2), max: new V3(x + w / 2, y + h, z + d / 2) })
     return m
@@ -281,7 +282,47 @@ const Base = (() => {
     flushDecals()
     // Flat pavements lie a few cm above the terrain: bias their depth so the ground never flickers through from altitude.
     group.traverse(o => { if (o.isMesh && abs(o.rotation.x + PI / 2) < 1e-3 && !o.material.polygonOffset) { o.material.polygonOffset = true; o.material.polygonOffsetFactor = -1; o.material.polygonOffsetUnits = -2 } })
+    mergeStatic()
     scene.add(group)
+  }
+
+  // The base never moves: every mesh is merged into one mesh per material (one draw call each).
+  // ~175 separate meshes (buildings, light posts, markings) cost ~1/3 of a phone's CPU frame time.
+  function mergeStatic() {
+    group.updateMatrixWorld(true)
+    const keep = new Set(papi.map(p => p.lamp)), buckets = new Map(), drop = []
+    const nm = new T.Matrix3(), p = new V3(), n = new V3(), inv = group.matrixWorld.clone().invert(), rel = new T.Matrix4()
+    group.traverse(o => {
+      if (!o.isMesh || keep.has(o)) return
+      const g = o.geometry, pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv
+      if (!pos || !nor) return
+      const idx = g.index ? g.index.array : null, count = idx ? idx.length : pos.count
+      const groups = Array.isArray(o.material) ? (g.groups.length ? g.groups : [{ start: 0, count, materialIndex: 0 }]) : [{ start: 0, count, materialIndex: 0 }]
+      rel.multiplyMatrices(inv, o.matrixWorld); nm.getNormalMatrix(rel)   // relative to the group (it carries the airfield elevation)
+      for (const gr of groups) {
+        const mat = Array.isArray(o.material) ? o.material[gr.materialIndex] : o.material
+        if (!mat) continue
+        let bk = buckets.get(mat)
+        if (!bk) buckets.set(mat, bk = { pos: [], nor: [], uv: [], cast: false, recv: false, order: o.renderOrder })
+        bk.cast = bk.cast || o.castShadow; bk.recv = bk.recv || o.receiveShadow
+        const end = min(count, gr.start + gr.count)
+        for (let k = gr.start; k < end; k++) {
+          const i = idx ? idx[k] : k
+          p.fromBufferAttribute(pos, i).applyMatrix4(rel); n.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize()
+          bk.pos.push(p.x, p.y, p.z); bk.nor.push(n.x, n.y, n.z)
+          if (uv) bk.uv.push(uv.getX(i), uv.getY(i)); else bk.uv.push(0, 0)
+        }
+      }
+      drop.push(o)
+    })
+    for (const o of drop) { o.parent.remove(o); o.geometry.dispose() }
+    for (const [mat, bk] of buckets) {
+      const g = new T.BufferGeometry()
+      g.setAttribute('position', new T.Float32BufferAttribute(bk.pos, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(bk.nor, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(bk.uv, 2))
+      g.computeBoundingSphere()
+      const m = new T.Mesh(g, mat); m.castShadow = bk.cast; m.receiveShadow = bk.recv; m.renderOrder = bk.order
+      group.add(m)
+    }
   }
 
   function update(camPos) {

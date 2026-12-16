@@ -251,10 +251,10 @@ const UI = (() => {
   }
   function controls(inFlight) {
     const rows = Input.touch ? [
-      ['Left stick', 'Pitch and roll'], ['THR slider', 'Throttle (top = afterburner)'], ['FIRE', 'Gun / missile'], ['WPN', 'Change weapon'], ['LOCK', 'Lock target'], ['FLR', 'Flares + chaff'], ['GEAR / BRK', 'Landing gear / brakes + airbrake'], ['◁R R▷', 'Rudder'], ['Drag right side', 'Look around']
+      ['Left stick', 'Pitch and roll'], ['THR slider', 'Throttle (top = afterburner)'], ['FIRE', 'Gun / missile'], ['WPN', 'Change weapon'], ['TGT ▸', 'Switch target (bandits in view lock automatically)'], ['FLR', 'Flares + chaff'], ['GEAR / BRK', 'Landing gear / brakes + airbrake'], ['◁R R▷', 'Rudder'], ['Drag right side', 'Look around']
     ] : [
       ['W / S  or  ↑ / ↓', 'Pitch down / pull up'], ['A / D  or  ← / →', 'Roll'], ['Q / E', 'Rudder (yaw)'], ['Shift / Z', 'Throttle up / down (hold Shift at 100% for afterburner)'], ['X', 'Idle'],
-      ['Mouse drag / wheel', 'Look around / zoom'], ['Space', 'Fire'], ['R', 'Change weapon (gun / IR / radar)'], ['T or Tab', 'Lock / cycle target'], ['F', 'Flares and chaff'],
+      ['Mouse drag / wheel', 'Look around / zoom'], ['Space', 'Fire'], ['R', 'Change weapon (gun / IR / radar)'], ['T or Tab', 'Switch target (bandits in view lock automatically)'], ['F', 'Flares and chaff'],
       ['G', 'Landing gear'], ['B', 'Wheel brakes / airbrake'], ['C', 'Change camera (chase, cockpit, orbit, flyby)'], ['H', 'Toggle HUD'], ['M', 'Mute'], ['L', 'Eject (when damaged)'], ['Esc / P', 'Pause'], ['Gamepad', 'Supported (sticks, triggers = throttle)']
     ]
     open(`<h2>Controls</h2><table>${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>
@@ -302,13 +302,19 @@ const UI = (() => {
     bar.style.width = '50%'; txt.textContent = 'Preparing hangar…'
     await new Promise(r => setTimeout(r, 30))
     Input.setupTouch(); HUD.init(); Game.boot(); Game.checkOrientation()
-    // Outside a portal (own site / local test) phones go full screen on the first tap, hiding the browser bars.
+    // Outside a portal (own site / local test) phones go full screen on the first touch anywhere (stick,
+    // buttons, menu: browsers allow full screen only in response to a touch, never on page load), and again on
+    // the next touch if the player left full screen. Listening in the capture phase on touchend / pointerup
+    // means controls that cancel their pointerdown (stick, throttle, buttons) still trigger it.
     // On Poki and CrazyGames the platform handles full screen (custom full-screen buttons are not allowed there).
-    if (Portal.platform === 'standalone' && Input.touch) addEventListener('click', () => {
-      const d = document.documentElement
-      if (document.fullscreenElement || !d.requestFullscreen) return
-      d.requestFullscreen({ navigationUI: 'hide' }).then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => { })).catch(() => { })
-    })
+    if (Portal.platform === 'standalone' && Input.touch) {
+      const goFull = () => {
+        const d = document.documentElement
+        if (document.fullscreenElement || !d.requestFullscreen) return
+        d.requestFullscreen({ navigationUI: 'hide' }).then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => { })).catch(() => { })
+      }
+      for (const ev of ['touchend', 'pointerup', 'click']) addEventListener(ev, goFull, true)
+    }
     $('#prevAc').onclick = () => step(-1); $('#nextAc').onclick = () => step(1)
     $('#fleetList').addEventListener('wheel', e => { if (abs(e.deltaY) > abs(e.deltaX)) { e.preventDefault(); const el = e.currentTarget; el.style.scrollBehavior = 'auto'; el.scrollLeft += e.deltaY; el.style.scrollBehavior = '' } }, { passive: false })
     $('#fly').onclick = fly

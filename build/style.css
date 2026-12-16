@@ -149,6 +149,9 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--line);b
 @media (max-height:440px){#tutorial{top:56px;padding:7px 12px;font-size:12.5px;max-width:min(480px,62vw)}}
 #touchUI{display:none}
 .touch #touchUI{display:block}
+/* No browser gestures on the flying screen: a swipe on the stick, buttons or 3D view must never scroll or zoom
+   the page (inside a portal's iframe that would bring the browser's address bar back). */
+#view,#hudCanvas,#flight,#touchUI,#touchUI *{touch-action:none;-webkit-touch-callout:none}
 /* Phones and tablets play in landscape: portrait shows a rotate prompt over everything. */
 #rotate{position:fixed;inset:0;z-index:9000;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:24px}
 #rotate[hidden]{display:none}

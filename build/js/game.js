@@ -456,7 +456,7 @@ const Game = (() => {
   }
 
   // Locking: a bandit that comes into view (within 30° of the nose, 15 km) is locked automatically;
-  // LOCK / T switches to the next target, nearest the nose first.
+  // TGT (touch) / T switches to the next target, nearest the nose first.
   function autoLock() {
     const a = S.player, fwd = a.axis(FWD, _v3)
     let best = null, bc = cos(30 * DEG)
@@ -702,7 +702,7 @@ const Game = (() => {
     // Sensors.
     if (S.locked && (S.locked.crashed || S.locked.pos.distanceTo(a.pos) > 25000 || _v1.copy(S.locked.pos).sub(a.pos).normalize().dot(a.axis(FWD, _v2)) < cos(100 * DEG))) S.locked = null
     if (!S.locked && S.enemies.length) autoLock()
-    if (!S.lockHint && !S.locked && S.enemies.some(e => !e.a.crashed && e.a.pos.distanceTo(a.pos) < 20000)) { S.lockHint = true; HUD.message(Input.touch ? 'Bandits! They lock automatically in view · LOCK switches target' : 'Bandits! They lock automatically in view · T switches target', '#ffc24a', 4) }
+    if (!S.lockHint && !S.locked && S.enemies.some(e => !e.a.crashed && e.a.pos.distanceTo(a.pos) < 20000)) { S.lockHint = true; HUD.message(Input.touch ? 'Bandits! They lock automatically in view · TGT switches target' : 'Bandits! They lock automatically in view · T switches target', '#ffc24a', 4) }
     const st = S.weapon === 'ir' ? seekerTarget() : null
     S.seekerTarget = st; S.seekerState = st ? Weapons.irSeeker(a, st) : 0
     // Target the selected missile can hit right now (red box + lock tone).
@@ -899,13 +899,12 @@ const Game = (() => {
       }
     }
   }
-  const lockKey = () => Input.touch ? '(LOCK)' : '(T)'
   function hudState() {
     const a = S.player, w = S.weapon
     const rl = S.reload && S.reload[w] > 0 ? '  RELOAD ' + Math.ceil(S.reload[w]) + 's' : ''
     const weapon = { mode: w, label: (w === 'gun' ? (a.gunDef.name + ' ' + a.stores.gun) : MISSILE[w].name + ' ' + a.stores[w]) + rl, seeker: S.seekerState, seekerTarget: S.seekerTarget }
-    if (w === 'ir') { weapon.status = S.seekerState === 2 ? 'TONE · SHOOT' : S.seekerState === 1 ? 'SEEKING' : !S.locked ? 'NO LOCK ' + lockKey() : 'NO TGT'; weapon.statusColor = S.seekerState === 2 ? '#ffc24a' : undefined }
-    if (w === 'rdr') { const ok = S.locked && Weapons.canRadarLock(a, S.locked); const d = ok ? S.locked.pos.distanceTo(a.pos) : 0; weapon.status = !ok ? 'NO LOCK ' + lockKey() : d < MISSILE.rdr.range ? 'IN RNG ' + fmt.dist(d) : 'OUT OF RNG'; weapon.statusColor = ok && d < MISSILE.rdr.range ? '#ffc24a' : undefined }
+    if (w === 'ir') { weapon.status = S.seekerState === 2 ? 'TONE · SHOOT' : S.seekerState === 1 ? 'SEEKING' : !S.locked ? 'NO LOCK' : 'NO TGT'; weapon.statusColor = S.seekerState === 2 ? '#ffc24a' : undefined }
+    if (w === 'rdr') { const ok = S.locked && Weapons.canRadarLock(a, S.locked); const d = ok ? S.locked.pos.distanceTo(a.pos) : 0; weapon.status = !ok ? 'NO LOCK' : d < MISSILE.rdr.range ? 'IN RNG ' + fmt.dist(d) : 'OUT OF RNG'; weapon.statusColor = ok && d < MISSILE.rdr.range ? '#ffc24a' : undefined }
     if (w === 'gun' && S.locked) weapon.status = 'RNG ' + fmt.dist(S.locked.pos.distanceTo(a.pos))
     weapon.ready = S.shootTarget
     return {
