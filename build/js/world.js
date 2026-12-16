@@ -155,7 +155,7 @@ const World = (() => {
   // the surface is continuous and crack-free at every distance.
   const TER = { N: 32, s0: 10, levels: 7, r0: 0, max: 1024 }
   function makeTerrain(quality) {
-    TER.N = [16, 16, 32, 32][quality]; TER.s0 = [24, 14, 10, 7][quality]
+    TER.N = [16, 16, 32, 32][quality]; TER.s0 = [24, 14, 11, 9][quality]
     const P0 = TER.N * TER.s0; TER.r0 = 3.4 * P0
     TER.levels = 1; while (TER.r0 * 2 ** (TER.levels - 1) < R) TER.levels++
     const base = new T.PlaneGeometry(1, 1, TER.N, TER.N); base.rotateX(-PI / 2); base.translate(.5, 0, .5)
@@ -483,7 +483,7 @@ const World = (() => {
   // Forests: conifers and broadleaf trees placed by the same forest mask as the terrain shader.
   function makeTrees(quality) {
     if (mapIndex === 1) return null
-    const count = [3000, 8000, 14000, 22000][quality], area = [16000, 21000, 25000, 30000][quality]
+    const count = [3000, 8000, 12000, 15000][quality], area = [16000, 21000, 25000, 30000][quality]
     // Conifer: trunk + three jagged tiers, shaded darker at the base. Broadleaf: trunk + a lumpy
     // crown of overlapping blobs. Vertex colours carry the shading; instance colour the species tint.
     const jag = (g, k) => { const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y < .49) p.setXYZ(i, p.getX(i) * (1 + (Math.sin(i * 12.9) * .5) * k), y, p.getZ(i) * (1 + (Math.cos(i * 7.3) * .5) * k)) } return g }

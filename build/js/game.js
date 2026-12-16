@@ -14,7 +14,7 @@ const Game = (() => {
   Models.setRenderer(renderer)
   renderer.outputColorSpace = T.SRGBColorSpace
   renderer.toneMapping = T.ACESFilmicToneMapping
-  renderer.shadowMap.type = T.PCFSoftShadowMap
+  renderer.shadowMap.type = T.PCFShadowMap   // PCF soft sampled the map many times on every lit pixel (~20% of an Ultra frame)
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(62, 1, 1.5, 90000)
   const menuScene = new T.Scene(), menuCam = new T.PerspectiveCamera(30, 1, .5, 600)
   let previewId = null, state = 'menu', S = null, last = performance.now(), preview = null, orbit = { yaw: 2.3, pitch: .25, auto: true }, fpsAcc = [0, 0], fps = 60
@@ -107,7 +107,7 @@ const Game = (() => {
       const cap = [1.25, 1.5, 1.75, 2][save.quality], budget = [.6, .85, 1.1, 1.5][save.quality] * 1e6
       const fit = Math.sqrt(budget / (innerWidth * innerHeight))
       pr = max(min(dpr, 1), min(dpr, cap, fit) * dynScale)
-    } else pr = [.75, 1, 1, min(2, dpr)][save.quality] * dynScale
+    } else pr = [.75, 1, 1, min(1.75, dpr)][save.quality] * dynScale   // Ultra: 1.75x is ~25% fewer pixels than 2x on Retina screens, still sharp
     renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight, false)
     camera.aspect = menuCam.aspect = innerWidth / innerHeight
     camera.updateProjectionMatrix(); menuCam.updateProjectionMatrix()
@@ -127,7 +127,7 @@ const Game = (() => {
     const f = dynWin[1] / dynWin[0]; dynWin[0] = dynWin[1] = 0
     // Phones aim for a steady 60 (below ~50 fps a touch screen feels stuttery); desktops for 40+.
     // A scale that proved too slow becomes the ceiling, so the resolution does not flip back and forth.
-    const lowF = isTouch() ? 50 : 38
+    const lowF = isTouch() || save.quality === 3 ? 50 : 38
     if (f < lowF && dynScale > .56) { dynCeil = dynScale * .97; dynScale = max(.55, dynScale * .85); dynGood = 0; resize() }
     else if (f > 56 && dynScale < dynCeil) { if (++dynGood >= 3) { dynScale = min(dynCeil, dynScale * 1.1); dynGood = 0; resize() } }
     else dynGood = 0
@@ -188,8 +188,14 @@ const Game = (() => {
       await new Promise(r => setTimeout(r, 320)); await nextFrame()
       if (!Models.ready(opts.aircraft)) await Models.ensure(opts.aircraft)
       startNow(opts)
+      if (S.mode === 'combat') {
+        S.rosters = { 1: pickRoster(1) }; S.prepared = []
+        await Promise.all(S.rosters[1].map(sp => Models.ensure(sp.id)))
+        for (const sp of S.rosters[1]) { const model = Models.build(sp, { number: String(10 + floor(Math.random() * 80)) }); model.position.set(0, -20000, 0); scene.add(model); S.prepared.push({ id: sp.id, model, ready: true }) }
+      }
       updateCamera(1 / 60)
       try { if (renderer.compileAsync) await renderer.compileAsync(scene, camera); else renderer.compile(scene, camera) } catch (e) { }
+      if (S.prepared) for (const p of S.prepared) { scene.remove(p.model); warmModel(p.model) }
       renderer.render(scene, camera)
       await nextFrame(); await nextFrame()
       last = performance.now()
@@ -253,6 +259,7 @@ const Game = (() => {
 
   function clearSession() {
     if (!S) return
+    for (const pm of S.prepared || []) { if (pm.model.parent) scene.remove(pm.model); disposeTree(pm.model) }
     for (const e of S.enemies) { Sound.removeEnemy(e.id); if (e.model.parent) { scene.remove(e.model); disposeTree(e.model) } }
     if (S.model.parent) { scene.remove(S.model) }
     disposeTree(S.model)
@@ -275,11 +282,63 @@ const Game = (() => {
     for (const k in a.health) a.health[k] = 100; a.fire = 0; a.smoke = 0
     for (const s of S.model.userData.parts.stores) s.visible = !s.userData.lost
   }
+  // Any of the twenty jets, as varied as possible within a stage.
+  function pickRoster(n) { const bag = AIRCRAFT.slice().sort(() => Math.random() - .5); return Array.from({ length: n }, (_, i) => bag[i % bag.length]) }
+  // Enemy jets are built and their shaders compiled BEFORE they are needed: a jet type's first draw
+  // compiles its materials' shaders, which froze the game for 0.2-1 s per type (2.3 s for three)
+  // the moment a stage's bandits appeared. Stage 1 is prepared behind the loading screen; later
+  // stages one mesh per frame during the quiet gap after the previous stage is cleared.
+  function prepareRoster(roster) {
+    S.prepared = S.prepared || []; S.prepQ = S.prepQ || []
+    for (const sp of roster) Models.ensure(sp.id).then(() => {
+      if (!S || S.mode !== 'combat') return
+      const model = Models.build(sp, { number: String(10 + floor(Math.random() * 80)) })
+      S.prepared.push({ id: sp.id, model, ready: false })
+      const entry = S.prepared.at(-1)
+      model.traverse(o => { if (o.isMesh) S.prepQ.push(o) })
+      S.prepQ.push(entry)   // marker: this model is fully compiled
+    })
+  }
+  // Draw a prepared model once, in front of the camera with culling off, clipped to a single screen
+  // pixel (the next frame overwrites it), so its geometry buffers and textures are uploaded and the
+  // exact on-screen shader variants (and shadow shaders) are built before it spawns. An off-screen
+  // target would build different variants (no tone mapping, linear output).
+  function warmModel(model) {
+    const fwd = new V3(0, 0, -1).applyQuaternion(camera.quaternion), culled = []
+    model.position.copy(camera.position).addScaledVector(fwd, 60); scene.add(model)
+    model.traverse(o => { if (o.isMesh && o.frustumCulled) { culled.push(o); o.frustumCulled = false } })
+    try { renderer.setScissor(0, 0, 1, 1); renderer.setScissorTest(true); renderer.render(scene, camera) } catch (e) { } finally { renderer.setScissorTest(false) }
+    for (const o of culled) o.frustumCulled = true
+    scene.remove(model); model.position.set(0, 0, 0)
+  }
+  function prepareStep() {
+    if (!S.prepQ || !S.prepQ.length || S.prepBusy) return
+    // Drivers with parallel shader compilation (e.g. Chrome on macOS) compile a whole model in the
+    // background without blocking; elsewhere one mesh per frame keeps each hitch short.
+    if (renderer.compileAsync && renderer.extensions.has('KHR_parallel_shader_compile')) {
+      const i = S.prepQ.findIndex(o => !o.isMesh); if (i < 0) return
+      const meshes = S.prepQ.splice(0, i), entry = S.prepQ.shift(), grp = new T.Group(); S.prepBusy = true
+      grp.add(entry.model)
+      renderer.compileAsync(grp, camera, scene).catch(() => { }).then(() => { grp.remove(entry.model); if (S) { S.prepBusy = false; warmModel(entry.model); entry.ready = true } })
+      return
+    }
+    const t0 = performance.now()
+    while (S.prepQ.length && performance.now() - t0 < 6) {
+      const o = S.prepQ.shift()
+      if (!o.isMesh) { warmModel(o.model); o.ready = true; break }
+      try {
+        renderer.compile(o, camera, scene)
+        for (const m of [].concat(o.material)) for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap']) if (m[k]) renderer.initTexture(m[k])
+      } catch (e) { }
+    }
+  }
+  function takePrepared(id) {
+    const i = (S.prepared || []).findIndex(p => p.id === id && p.ready)
+    return i < 0 ? null : S.prepared.splice(i, 1)[0].model
+  }
   function beginStage(n) {
     S.stage = n; S.stageState = 'announce'; S.stageTimer = n === 1 ? 3 : 7
-    // Any of the twenty jets, as varied as possible within a stage.
-    const bag = AIRCRAFT.slice().sort(() => Math.random() - .5)
-    S.queue = Array.from({ length: n }, (_, i) => bag[i % bag.length])
+    S.queue = S.rosters && S.rosters[n] ? S.rosters[n] : pickRoster(n)
     for (const sp of S.queue) Models.ensure(sp.id)
     if (n > 1) { stageLoadout(S.player, n); HUD.message('Rearmed, refuelled and repaired', '#59ff8a', 4) }
     else stageLoadout(S.player, n)
@@ -298,11 +357,12 @@ const Game = (() => {
     const a = new Aircraft(spec, { ai: true }); a.gunDef = Weapons.gunFor(spec)
     const heading = atan2(-(p.pos.x - pos.x), -(p.pos.z - pos.z))
     a.reset(pos, heading, 240, false); a.gearDown = false; a.gear = 0; a.flaps = 0; a.rpm = .95; a.throttle = 1
-    const model = Models.build(spec, { number: String(10 + i % 80) }); scene.add(model); a.model = model; Effects.attachFlames(model)
+    const model = takePrepared(spec.id) || Models.build(spec, { number: String(10 + i % 80) }); scene.add(model); a.model = model; Effects.attachFlames(model)
     const pilot = new AIPilot(a, S.opts.difficulty); pilot.target = p
     S.enemies.push({ id: 'e' + S.stage + '_' + i, a, model, pilot, gone: 0 })
   }
   function combatUpdate(dt) {
+    prepareStep()
     const p = S.player
     if (p.crashed) return
     const alive = S.enemies.filter(e => !e.a.crashed).length
@@ -311,7 +371,7 @@ const Game = (() => {
     } else if (S.stageState === 'announce') {
       S.stageTimer -= dt
       // Wait for the models to finish loading (up to 10 s extra) so bandits arrive fully detailed.
-      if (S.stageTimer <= 0 && (S.queue.every(sp => Models.ready(sp.id)) || S.stageTimer < -10)) {
+      if (S.stageTimer <= 0 && ((S.queue.every(sp => Models.ready(sp.id)) && !(S.prepQ && S.prepQ.length)) || S.stageTimer < -10)) {
         S.stageState = 'fight'
         HUD.message('Bandits ahead — engage!', '#ffc24a', 4); Sound.fx.beep(900, .15)
       }
@@ -320,6 +380,7 @@ const Game = (() => {
       S.spawnedNow = 0
       if (!S.queue.length && !S.enemies.some(e => !e.a.crashed)) {
         S.stageState = 'cleared'; S.stageTimer = 4; S.stagesCleared = S.stage
+        S.rosters = S.rosters || {}; S.rosters[S.stage + 1] = pickRoster(S.stage + 1); prepareRoster(S.rosters[S.stage + 1])
         HUD.message(`STAGE ${S.stage} CLEARED`, '#59ff8a', 4); Sound.fx.beep(1100, .25)
         S.xp += 80 * S.stage; S.coins += 40 * S.stage
         HUD.message(`+${40 * S.stage} coins`, '#ffd257', 4)
@@ -394,16 +455,26 @@ const Game = (() => {
     if (Input.take('fire') && S.weapon !== 'gun') fireMissile()
   }
 
-  // LOCK: locks the target nearest the nose; pressed again it steps to the next target, and after
-  // the last one (or with a single target) it releases the lock. Nothing locks on its own.
+  // Locking: a bandit that comes into view (within 30° of the nose, 15 km) is locked automatically;
+  // LOCK / T switches to the next target, nearest the nose first.
+  function autoLock() {
+    const a = S.player, fwd = a.axis(FWD, _v3)
+    let best = null, bc = cos(30 * DEG)
+    for (const e of S.enemies) {
+      const t = e.a; if (t.crashed) continue
+      const r = _v1.copy(t.pos).sub(a.pos), d = r.length(); if (d > 15000) continue
+      const c = r.divideScalar(d).dot(fwd); if (c > bc) { bc = c; best = t }
+    }
+    if (best) { S.locked = best; Sound.fx.beep(1200, .06) }
+  }
   function lockTarget() {
     const a = S.player, fwd = a.axis(FWD, new V3())
     const cands = S.enemies.filter(e => !e.a.crashed && (Weapons.canRadarLock(a, e.a) || e.a.pos.distanceTo(a.pos) < 9000)).map(e => e.a)
     if (!cands.length) { S.locked = null; HUD.message('No target in range', '#ffc24a', 1.2); return }
     cands.sort((x, y) => _v1.copy(y.pos).sub(a.pos).normalize().dot(fwd) - _v2.copy(x.pos).sub(a.pos).normalize().dot(fwd))
     const i = S.locked ? cands.indexOf(S.locked) : -1
-    if (i >= 0 && i === cands.length - 1) { S.locked = null; HUD.message('Lock released', '#cfe8ff', 1); Sound.fx.beep(700, .06); return }
-    S.locked = cands[i + 1]
+    if (i >= 0 && cands.length === 1) { HUD.message('Only one target', '#cfe8ff', 1); return }
+    S.locked = cands[(i + 1) % cands.length]
     HUD.message('LOCKED · ' + fmt.dist(S.locked.pos.distanceTo(a.pos)), '#ffc24a', 1.2)
     Sound.fx.beep(1200, .06)
   }
@@ -433,7 +504,7 @@ const Game = (() => {
   }
   function seekerTarget() {
     const a = S.player
-    // The IR seeker is slaved to the locked target (LOCK first; WPN only changes weapon).
+    // The IR seeker is slaved to the locked target (WPN only changes weapon).
     return S.locked && !S.locked.crashed && Weapons.irSeeker(a, S.locked) ? S.locked : null
   }
 
@@ -629,8 +700,9 @@ const Game = (() => {
     if (a.flareGap > 0) a.flareGap -= dt
     if (!a.crashed && !a.onGround) restock(a, dt)
     // Sensors.
-    if (S.locked && (S.locked.crashed || S.locked.pos.distanceTo(a.pos) > 70000)) S.locked = null
-    if (!S.lockHint && !S.locked && S.enemies.some(e => !e.a.crashed && e.a.pos.distanceTo(a.pos) < 20000)) { S.lockHint = true; HUD.message(Input.touch ? 'Bandits! Tap LOCK to target the nearest one' : 'Bandits! Press T to lock the nearest one', '#ffc24a', 4) }
+    if (S.locked && (S.locked.crashed || S.locked.pos.distanceTo(a.pos) > 25000 || _v1.copy(S.locked.pos).sub(a.pos).normalize().dot(a.axis(FWD, _v2)) < cos(100 * DEG))) S.locked = null
+    if (!S.locked && S.enemies.length) autoLock()
+    if (!S.lockHint && !S.locked && S.enemies.some(e => !e.a.crashed && e.a.pos.distanceTo(a.pos) < 20000)) { S.lockHint = true; HUD.message(Input.touch ? 'Bandits! They lock automatically in view · LOCK switches target' : 'Bandits! They lock automatically in view · T switches target', '#ffc24a', 4) }
     const st = S.weapon === 'ir' ? seekerTarget() : null
     S.seekerTarget = st; S.seekerState = st ? Weapons.irSeeker(a, st) : 0
     // Target the selected missile can hit right now (red box + lock tone).

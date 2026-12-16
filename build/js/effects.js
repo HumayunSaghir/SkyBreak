@@ -28,10 +28,13 @@ const Effects = (() => {
       g.setAttribute('size', new T.BufferAttribute(this.s, 1).setUsage(T.DynamicDrawUsage))
       this.mat = new T.ShaderMaterial({
         transparent: true, depthWrite: false, blending: additive ? T.AdditiveBlending : T.NormalBlending, fog: true,
-        uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { map: { value: tex }, scale: { value: 600 } }]),
-        vertexShader: `attribute float size; attribute vec4 color; varying vec4 vC; uniform float scale;
+        uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { map: { value: tex }, scale: { value: 600 }, maxPx: { value: 250 } }]),
+        vertexShader: `attribute float size; attribute vec4 color; varying vec4 vC; uniform float scale, maxPx;
           #include <fog_pars_vertex>
-          void main(){ vC=color; vec4 mvPosition=modelViewMatrix*vec4(position,1.); gl_PointSize=min(900.,size*scale/max(.1,-mvPosition.z)); gl_Position=projectionMatrix*mvPosition;
+          void main(){ vC=color; vec4 mvPosition=modelViewMatrix*vec4(position,1.);
+            // Sprites are capped at a quarter of the screen height and fade as they reach it: a zoomed flyby
+            // camera used to blow the exhaust smoke up to 900 px sprites stacked over the screen (stutter).
+            float raw=size*scale/max(.1,-mvPosition.z); gl_PointSize=min(maxPx,raw); vC.a*=clamp(1.5-raw/maxPx*.5,0.,1.); gl_Position=projectionMatrix*mvPosition;
           #include <fog_vertex>
           }`,
         fragmentShader: `uniform sampler2D map; varying vec4 vC;
@@ -169,7 +172,7 @@ const Effects = (() => {
     scene.add(tracers)
     flash = new T.PointLight('#ffaa55', 0, 900, 1.6); scene.add(flash)
   }
-  function resize(h, fov) { projScale = h / (2 * tan(fov * DEG / 2)); if (smoke) { smoke.mat.uniforms.scale.value = projScale; fire.mat.uniforms.scale.value = projScale } }
+  function resize(h, fov) { projScale = h / (2 * tan(fov * DEG / 2)); if (smoke) { for (const s of [smoke, fire]) { s.mat.uniforms.scale.value = projScale; s.mat.uniforms.maxPx.value = h * .25 } } }
 
   const tmpV = new V3(), tmpP = new V3()
   const C = {

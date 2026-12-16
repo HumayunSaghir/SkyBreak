@@ -1,4 +1,4 @@
-// WPN never locks; LOCK locks the nearest target, steps through targets, then releases.
+// A bandit in view locks automatically; WPN does not change the lock; LOCK steps through targets.
 const { chromium } = require('playwright'), path = require('path'), { pathToFileURL } = require('url')
 ;(async () => {
   const b = await chromium.launch({ channel: 'chrome' }); const p = await b.newPage({ viewport: { width: 960, height: 540 } }); p.on('pageerror', e => console.log('ERR', e.message))

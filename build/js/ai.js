@@ -11,6 +11,7 @@ class AIPilot {
     this.a = aircraft; this.d = DIFFICULTY[difficulty]
     this.target = null; this.mode = 'intercept'; this.think = 0; this.cool = { ir: rand(4, 8), rdr: rand(6, 12), flare: 0 }
     this.desired = new V3(0, 0, -1); this.jitter = new V3(); this.firing = false; this.evadeSide = 1
+    this.minSep = rand(1100, 1700)   // breaks off and extends when closer than this
   }
 
   steer(dir, gScale = 1) {
@@ -45,6 +46,7 @@ class AIPilot {
     const threats = Weapons.threatsTo(a).filter(m => m.pos.distanceTo(pos) < 9000)
     if (threats.length) this.mode = 'defend'
     else if (this.mode === 'defend') this.mode = 'attack'
+    this.extendT = (this.extendT || 0) + (this.mode === 'extend' ? dt : 0)
 
     let dir
     if (!t || t.crashed) { dir = new V3(-pos.x, 0, -pos.z).normalize().add(new V3(0, .05, 0)); throttle = .85 }
@@ -60,6 +62,17 @@ class AIPilot {
         throttle = m.kind === 'ir' ? .9 : 1.15
         if (this.cool.flare <= 0 && Math.random() < this.d.flareSkill) { Weapons.dispense(a); this.cool.flare = rand(.6, 1.4) }
         if (Math.random() < dt * .3) this.evadeSide *= -1
+      } else if (this.mode === 'extend' || dist < this.minSep) {
+        // Boom and zoom: after closing in, break away (offset, slightly climbing, full power) until well
+        // out, then turn back in. Bandits stay at lockable ranges (1.5-5 km) instead of sitting in a
+        // turning fight on the player's tail, out of sight.
+        if (this.mode !== 'extend') {
+          this.mode = 'extend'; this.extendT = 0; this.extendTo = rand(3500, 5000)
+          const away = pos.clone().sub(t.pos).setY(0).normalize(), side = Math.random() < .5 ? -1 : 1
+          this.extendDir = away.applyAxisAngle(new V3(0, 1, 0), side * rand(20, 40) * DEG).add(new V3(0, agl < 1500 ? .15 : .04, 0))
+        }
+        dir = this.extendDir.clone(); throttle = 1.15; this.firing = false
+        if (dist > this.extendTo || this.extendT > 25) { this.mode = 'attack'; this.minSep = rand(1100, 1700) }
       } else {
         // Pursuit: lead for guns, pure for missiles, lag when overshooting.
         const tof = dist / (a.gunDef.muzzle + max(0, closure))
