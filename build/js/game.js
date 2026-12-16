@@ -269,6 +269,7 @@ const Game = (() => {
 
   function clearSession() {
     if (!S) return
+    bankEarnings()   // leaving mid-flight (exit to hangar, restart) keeps what was earned
     for (const pm of S.prepared || []) { if (pm.model.parent) scene.remove(pm.model); disposeTree(pm.model) }
     for (const e of S.enemies) { Sound.removeEnemy(e.id); if (e.model.parent) { scene.remove(e.model); disposeTree(e.model) } }
     if (S.model.parent) { scene.remove(S.model) }
@@ -428,7 +429,7 @@ const Game = (() => {
     Sound.removeEnemy(e.id)
     if (S.locked === a) S.locked = null
     if (a.killedBy === S.player) {
-      S.kills++; S.xp += [100, 150, 220][S.opts.difficulty]; S.coins += 25
+      S.kills++; S.xp += [100, 150, 220][S.opts.difficulty]; if (S.mode !== 'school') S.coins += 25
       const left = S.enemies.filter(x => !x.a.crashed).length + (S.queue ? S.queue.length : 0)
       HUD.message('SPLASH ONE — ' + a.spec.name + (left ? ` · ${left} left` : ''), '#ffc24a', 4)
     }
@@ -669,6 +670,23 @@ const Game = (() => {
     ['A practice target is ahead! Turn towards it: it <b>locks automatically</b> when it is in front of your nose (<b>T</b> switches targets).', 'A practice target is ahead! Turn towards it: it <b>locks automatically</b> when it is in front of your nose (<b>TGT ▸</b> switches targets).', a => schoolTarget('check') && S.locked === S.drone.a, (a, st) => { Object.assign(a.stores, { gun: a.spec.gun, ir: max(2, a.spec.ir), rdr: a.spec.rdr }); S.weapon = 'ir'; schoolTarget('spawn') }],
     ['Destroy it! Get behind it, wait for the missile <b>tone</b> and fire with <b>Space</b> (or close in and use the gun with <b>R</b>). Keep firing until it blasts!', 'Destroy it! Get behind it, wait for the missile <b>tone</b> and tap <b>FIRE</b> (or close in and use the gun via <b>WPN</b>). Keep firing until it blasts!', a => schoolTarget('check') && S.drone.a.crashed]
   ]
+  // Tips shown when a lesson takes long: [keyboard, touch, seconds before the tip].
+  const HINTS = [
+    ['hold <b>Shift</b> until THR (bottom left) shows 100%.', 'drag the <b>THR</b> slider all the way up.', 12],
+    ['first let the speed (left box) reach about 280 km/h, then hold <b>S</b> gently until the wheels leave the ground.', 'first let the speed (left box) reach about 280 km/h, then drag the <b>stick</b> down (towards you) and hold it until the wheels leave the ground.', 35],
+    ['press <b>G</b> once. The gear only moves in the air.', 'tap <b>GEAR</b> once. The gear only moves in the air.', 12],
+    ['hold <b>S</b> a little to raise the nose; watch the altitude (right box) climb. Keep above 400 km/h.', 'drag the <b>stick</b> down a little to raise the nose; watch the altitude (right box) climb. Keep above 400 km/h.', 45],
+    ['hold <b>A</b> until the wings tilt left, then hold <b>S</b>. The compass at the top turns.', 'push the <b>stick</b> left until the wings tilt, then down-left to pull round. The compass at the top turns.', 25],
+    ['hold <b>D</b> until the wings tilt right, then hold <b>S</b>.', 'push the <b>stick</b> right until the wings tilt, then down-right to pull round.', 25],
+    ['keep holding <b>Shift</b>: at the very top THR shows AB and flames appear.', 'slide <b>THR</b> to the very top: it turns AB and flames appear.', 15],
+    ['hold <b>Z</b> until THR is under 70%.', 'drag <b>THR</b> down to below 70%.', 15],
+    ['hold <b>Space</b> for a second, don\'t just tap it.', 'press and hold <b>FIRE</b> for a second.', 15],
+    ['press <b>R</b> once; the weapon panel shows IR or RDR.', 'tap <b>WPN</b> once; the weapon panel shows IR or RDR.', 12],
+    ['press <b>Space</b> once with the missile selected.', 'tap <b>FIRE</b> once with the missile selected.', 12],
+    ['press <b>F</b> once.', 'tap <b>FLR</b> once.', 12],
+    ['find the target on the radar (bottom right) and turn until it is straight ahead.', 'find the target on the radar (top left) and turn until it is straight ahead.', 30],
+    ['stay behind the target with your nose on it. When the box turns red and you hear the tone, press <b>Space</b>. No missiles left? Press <b>R</b> for the gun and fire when closer than 1 km.', 'stay behind the target with your nose on it. When the box turns red and you hear the tone, tap <b>FIRE</b>. No missiles left? Tap <b>WPN</b> for the gun and fire when closer than 1 km.', 45]
+  ]
   // The practice target: a slow, unarmed MiG-21 flying gentle circles ahead of the player.
   const DRONE_SPEC = () => AIRCRAFT_BY_ID.mig21
   function schoolTarget(what) {
@@ -704,14 +722,24 @@ const Game = (() => {
     if (S.tutorial < 0 || S.tutorial >= LESSON.length) return
     if (S.prepQ && S.prepQ.length) prepareStep()
     const [text, touch, check, start] = LESSON[S.tutorial], a = S.player
-    if (!S.tutStep || S.tutStep.i !== S.tutorial) { S.tutStep = { i: S.tutorial }; if (start) start(a, S.tutStep) }
-    $('#tutorial').innerHTML = `<small>LESSON ${S.tutorial + 1}/${LESSON.length}</small><br>${Input.touch ? touch : text}`
+    if (!S.tutStep || S.tutStep.i !== S.tutorial) { S.tutStep = { i: S.tutorial, t: 0 }; if (start) start(a, S.tutStep) }
+    const st = S.tutStep; st.t += S.dtLast || 0
+    // Stuck for a while: a simpler, more specific tip appears under the lesson.
+    const [hk, ht, wait = 25] = HINTS[S.tutorial] || []
+    const tip = st.t > wait && hk ? `<div class="tip">Tip: ${Input.touch ? ht : hk}</div>` : ''
+    const html = `<small>LESSON ${S.tutorial + 1}/${LESSON.length}</small><br>${Input.touch ? touch : text}${tip}`
+    if (html !== S.tutHTML) { $('#tutorial').innerHTML = html; S.tutHTML = html }
     if (check(a, S.tutStep)) {
       S.tutorial++; Sound.fx.beep(1100, .1); S.xp += 30
+      // Progress is remembered: after a crash or exit the next school flight resumes here (the
+      // take-off lessons 1-4 are always flown, then it jumps to the saved lesson).
+      if (S.tutorial < LESSON.length && S.tutorial > (save.schoolStep || 0)) { save.schoolStep = S.tutorial; store() }
+      if (S.tutorial === 4 && (save.schoolStep || 0) > 4 && !S.resumed) { S.resumed = true; S.tutorial = save.schoolStep; if (S.tutorial >= 9) schoolTarget('prepare'); HUD.message('Welcome back · continuing from lesson ' + (S.tutorial + 1), '#59ff8a', 4) }
       if (S.tutorial >= LESSON.length) {
-        save.tutorialDone = true; S.xp += 300; S.coins += 300; store()
+        const first = !save.tutorialDone
+        save.tutorialDone = true; save.schoolStep = 0; if (first) { S.xp += 150; S.coins += 20 } store()
         $('#tutorial').innerHTML = '<small>FLIGHT SCHOOL COMPLETE</small><br>Great flying! <b>You are ready for Combat mode.</b>'
-        HUD.message('Flight school complete! +300 XP · +300 coins', '#ffc24a', 6)
+        HUD.message(first ? 'Flight school complete! +150 XP · +20 coins' : 'Flight school complete!', '#ffc24a', 6)
         setTimeout(() => end('Ready for combat!', true), 4000)
       }
     }
@@ -720,7 +748,7 @@ const Game = (() => {
   // ---- Main step ----
   function step(dt) {
     const a = S.player
-    S.time += dt
+    S.time += dt; S.dtLast = dt
     Input.poll(dt)
     if (state === 'flying') handleActions()
     if (state !== 'flying' && state !== 'ending') return
@@ -838,15 +866,21 @@ const Game = (() => {
     Portal.gameplay(false)
   }
 
+  // Adds the flight's XP and coins (plus flight-time pay) to the save, exactly once per flight.
+  function bankEarnings() {
+    if (!S || S.banked) return
+    S.banked = true
+    const air = round(S.airTime)
+    S.xp += floor(air / 10); S.coins += min(60, floor(air / 20))
+    save.xp += S.xp; save.coins += S.coins; save.kills += S.kills; save.best = max(save.best, S.kills); store()
+  }
   function showResults() {
     S.result = true
     const a = S.player
     const air = round(S.airTime)
-    S.xp += floor(air / 10)
     if (S.success && S.mode === 'landing') { S.xp += 50; S.coins += 60 }
-    S.coins += min(60, floor(air / 20))
     const before = save.coins
-    save.xp += S.xp; save.coins += S.coins; save.kills += S.kills; save.best = max(save.best, S.kills); store()
+    bankEarnings()
     const unlocked = AIRCRAFT.filter(x => JET_COST[x.id] > before && JET_COST[x.id] <= save.coins && !save.unlocked.includes(x.id))
     state = 'over'
     UI.results({ reason: S.reason, success: S.success, air, kills: S.kills, landings: S.landings, xp: S.xp, coins: S.coins, wave: S.stagesCleared, best: S.bestLanding, gPeak: a.gPeak, unlocked, mode: S.mode })

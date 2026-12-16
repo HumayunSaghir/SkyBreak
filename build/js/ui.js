@@ -149,6 +149,7 @@ const UI = (() => {
   function mission() {
     seg($('#modeSeg'), MODES.map(m => ({ id: m.id, html: `<svg viewBox="0 0 24 24">${MODE_ICON[m.id]}</svg><b>${m.name}</b><small>${m.desc}</small>` })), sel.mode, id => { sel.mode = id; mission() })
     $('#modeDesc').textContent = MODES.find(m => m.id === sel.mode).desc
+    $('#skipSchool').hidden = save.tutorialDone || sel.mode !== 'school'
     seg($('#mapSeg'), MAPS.map((m, i) => ({ html: '<span>' + m.name + '</span>', bg: 'url(img/map-' + i + '.jpg), ' + mapThumb(i) })), save.map, i => { save.map = i; store(); mission() })
     seg($('#timeSeg'), TIMES, save.time, i => { save.time = i; store(); mission() })
     seg($('#wxSeg'), WEATHER, save.weather, i => { save.weather = i; store(); mission() })
@@ -338,6 +339,7 @@ const UI = (() => {
     $('#prevAc').onclick = () => step(-1); $('#nextAc').onclick = () => step(1)
     $('#fleetList').addEventListener('wheel', e => { if (abs(e.deltaY) > abs(e.deltaX)) { e.preventDefault(); const el = e.currentTarget; el.style.scrollBehavior = 'auto'; el.scrollLeft += e.deltaY; el.style.scrollBehavior = '' } }, { passive: false })
     $('#fly').onclick = fly
+    $('#skipSchool').onclick = () => { Sound.init(); Sound.fx.click(); save.tutorialDone = true; save.schoolStep = 0; store(); sel.mode = 'free'; mission(); toast('Flight school skipped · you can take it any time from Mode') }
     $('#optToggle').onclick = () => { Sound.init(); Sound.fx.click(); setOptions($('#mission').classList.contains('closed')) }
     // Options start folded on short screens (phones in landscape), open where there is room.
     setOptions(innerHeight > 620)

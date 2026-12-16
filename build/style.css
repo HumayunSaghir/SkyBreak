@@ -172,6 +172,10 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--line);b
 #topRight svg{width:20px;height:20px;fill:none;stroke:#e4e7ea;stroke-width:1.8}
 #tutorial{position:absolute;top:13%;left:50%;transform:translateX(-50%);background:#0c0f13eb;border:1px solid var(--line2);border-left:3px solid var(--amber);border-radius:3px;padding:12px 18px;max-width:min(560px,90vw);font-size:14.5px}
 #tutorial b{color:var(--amber2)}
+#tutorial .tip{margin-top:8px;padding-top:7px;border-top:1px solid #ffffff1a;color:#bfe6ff;font-size:.92em;animation:tipin .4s ease}
+@keyframes tipin{from{opacity:0;transform:translateY(-3px)}}
+.linkbtn{display:block;margin:6px 0 2px;padding:4px 0;background:none;border:0;color:var(--mute);font:12.5px var(--cond);letter-spacing:.03em;text-align:left;cursor:pointer}
+.linkbtn u{color:var(--amber2);text-underline-offset:3px}.linkbtn:hover u{color:var(--text)}
 @media (max-height:440px){#tutorial{top:56px;padding:7px 12px;font-size:12.5px;max-width:min(480px,62vw)}}
 #touchUI{display:none}
 .touch #touchUI{display:block}
