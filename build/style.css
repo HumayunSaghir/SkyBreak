@@ -146,6 +146,7 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--line);b
 #topRight svg{width:20px;height:20px;fill:none;stroke:#e4e7ea;stroke-width:1.8}
 #tutorial{position:absolute;top:13%;left:50%;transform:translateX(-50%);background:#0c0f13eb;border:1px solid var(--line2);border-left:3px solid var(--amber);border-radius:3px;padding:12px 18px;max-width:min(560px,90vw);font-size:14.5px}
 #tutorial b{color:var(--amber2)}
+@media (max-height:440px){#tutorial{top:56px;padding:7px 12px;font-size:12.5px;max-width:min(480px,62vw)}}
 #touchUI{display:none}
 .touch #touchUI{display:block}
 /* Phones and tablets play in landscape: portrait shows a rotate prompt over everything. */

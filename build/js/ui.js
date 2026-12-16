@@ -302,6 +302,13 @@ const UI = (() => {
     bar.style.width = '50%'; txt.textContent = 'Preparing hangar…'
     await new Promise(r => setTimeout(r, 30))
     Input.setupTouch(); HUD.init(); Game.boot(); Game.checkOrientation()
+    // Outside a portal (own site / local test) phones go full screen on the first tap, hiding the browser bars.
+    // On Poki and CrazyGames the platform handles full screen (custom full-screen buttons are not allowed there).
+    if (Portal.platform === 'standalone' && Input.touch) addEventListener('click', () => {
+      const d = document.documentElement
+      if (document.fullscreenElement || !d.requestFullscreen) return
+      d.requestFullscreen({ navigationUI: 'hide' }).then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => { })).catch(() => { })
+    })
     $('#prevAc').onclick = () => step(-1); $('#nextAc').onclick = () => step(1)
     $('#fleetList').addEventListener('wheel', e => { if (abs(e.deltaY) > abs(e.deltaX)) { e.preventDefault(); const el = e.currentTarget; el.style.scrollBehavior = 'auto'; el.scrollLeft += e.deltaY; el.style.scrollBehavior = '' } }, { passive: false })
     $('#fly').onclick = fly

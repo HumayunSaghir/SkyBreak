@@ -209,6 +209,7 @@ const HUD = (() => {
     }
     return room
   }
+  const flrText = a => a.flareCD > 0 ? 'FLR RELOAD ' + Math.ceil(a.flareCD) + 's' : 'FLR ' + (a.flareBursts > 0 ? a.flareBursts : 3) + '/3'
   function externalHUD(s, a, cam) {
     const cx = W / 2, cy = H / 2, sc = clamp(H / 900, .72, 1.3), metric = save.units === 'metric'
     glowOn('rgba(0,0,0,.7)', 3)
@@ -248,14 +249,14 @@ const HUD = (() => {
       panel(qx, qy, qw, qh)
       text(w.label, qx + 12, qy + 22, 13, 'left', WHITE)
       text('GUN ' + a.stores.gun + '  IR ' + a.stores.ir + '  RDR ' + a.stores.rdr, qx + 12, qy + 42, 11, 'left', 'rgba(232,240,246,.75)')
-      text((a.flareCD > 0 ? 'FLR ' + Math.ceil(a.flareCD) + 's' : 'FLR READY'), qx + 12, qy + 60, 11, 'left', a.flareCD > 0 ? AMBER : 'rgba(232,240,246,.75)')
+      text(flrText(a), qx + 12, qy + 60, 11, 'left', a.flareCD > 0 ? AMBER : 'rgba(232,240,246,.75)')
       if (w.status) text(w.status, qx + qw - 12, qy + 60, 12, 'right', w.statusColor || '#59d98a')
     } else {
       const thr = min(1, a.input.throttle)
       text((a.ab > .05 ? 'AB ' + round(a.ab * 100) : 'THR ' + round(thr * 100)) + '%  FUEL ' + round(a.fuel), 12 + sl, 18, 11, 'left', a.ab > .05 ? AMBER : WHITE)
       text((a.gear > .98 ? 'GEAR DN' : a.gear > .02 ? 'GEAR ···' : 'GEAR UP') + (a.flaps > .5 ? '  FLAPS' : '') + (a.airbrake > .3 ? '  SPDBRK' : ''), 12 + sl, 33, 11, 'left', a.gear > .02 && a.gear < .98 ? AMBER : WHITE)
-      text(w.label + (w.status ? '  ' + w.status : ''), W - 12 - sr, 66, 11, 'right', w.statusColor || WHITE)
-      text('IR ' + a.stores.ir + ' RDR ' + a.stores.rdr + ' ' + (a.flareCD > 0 ? 'FLR ' + Math.ceil(a.flareCD) + 's' : 'FLR READY'), W - 12 - sr, 81, 11, 'right', WHITE)
+      text(w.label + (w.status ? '  ' + w.status : ''), 12 + sl, 48, 11, 'left', w.statusColor || WHITE)
+      text('IR ' + a.stores.ir + ' RDR ' + a.stores.rdr + ' ' + flrText(a), 12 + sl, 63, 11, 'left', WHITE)
     }
   }
 
@@ -344,7 +345,7 @@ const HUD = (() => {
   }
 
   function drawRadar(s, a) {
-    const R = mob ? 36 : 74, x = mob ? 14 + R + sl : W - R - 16, y = mob ? 52 + R : H - R - 16
+    const R = mob ? 36 : 74, x = mob ? 14 + R + sl : W - R - 16, y = mob ? 76 + R : H - R - 16
     g.fillStyle = 'rgba(4,16,12,.62)'; g.beginPath(); g.arc(x, y, R, 0, TAU); g.fill()
     g.strokeStyle = 'rgba(125,255,162,.35)'; g.lineWidth = 1
     g.beginPath(); g.arc(x, y, R, 0, TAU); g.stroke(); g.beginPath(); g.arc(x, y, R / 2, 0, TAU); g.stroke()

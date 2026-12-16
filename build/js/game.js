@@ -367,7 +367,12 @@ const Game = (() => {
     if (Input.take('lock')) lockTarget(true)
     if (Input.take('flare')) {
       if (a.flareCD > 0) HUD.message('Flares reloading — ' + Math.ceil(a.flareCD) + ' s', '#ffc24a', 1)
-      else { a.stores.flares = max(a.stores.flares, 6); if (Weapons.dispense(a)) { Sound.fx.flare(); a.flareCD = 5; a.stores.flares = 6; a.stores.chaff = max(a.stores.chaff, 6) } }
+      // Three flare bursts, then a 5 s reload. A short gap lets each burst's program finish.
+      else if (!(a.flareGap > 0)) {
+        if (!(a.flareBursts > 0)) a.flareBursts = 3
+        a.stores.flares = max(a.stores.flares, 6)
+        if (Weapons.dispense(a)) { Sound.fx.flare(); a.flareGap = .6; a.stores.flares = 6; a.stores.chaff = max(a.stores.chaff, 6); if (--a.flareBursts <= 0) a.flareCD = 5 }
+      }
     }
     if (Input.take('eject') && (a.health.hull < 60 || a.fire)) { HUD.message('EJECT! EJECT!', '#ff4a3a', 3); a.crash('Ejected', true); S.ejected = true }
     if (Input.take('fire') && S.weapon !== 'gun') fireMissile()
@@ -602,7 +607,8 @@ const Game = (() => {
     const gunOn = S.weapon === 'gun' && Input.state.fire && !a.crashed && a.stores.gun > 0
     if (gunOn) { Weapons.fireGun(a, dt); Sound.startGun(a.gunDef.rate) } else Sound.stopGun()
     S.gunFiring = gunOn
-    if (a.flareCD > 0) a.flareCD = max(0, a.flareCD - dt)
+    if (a.flareCD > 0) { a.flareCD = max(0, a.flareCD - dt); if (a.flareCD === 0) a.flareBursts = 3 }
+    if (a.flareGap > 0) a.flareGap -= dt
     if (!a.crashed && !a.onGround) restock(a, dt)
     // Sensors.
     if (S.locked && (S.locked.crashed || S.locked.pos.distanceTo(a.pos) > 70000)) S.locked = null
@@ -718,7 +724,7 @@ const Game = (() => {
     const foe = S.enemies.filter(e => !e.a.crashed).sort((x, y) => x.a.pos.distanceTo(at) - y.a.pos.distanceTo(at))[0]
     const pos = new V3(at.x, max(World.surfaceAt(at.x, at.z) + 1500, 3000), at.z)
     const hdg = foe ? atan2(-(foe.a.pos.x - pos.x), -(foe.a.pos.z - pos.z)) : 0
-    a.reset(pos, hdg, 250, false); a.gearDown = false; a.gear = 0; a.flareCD = 0
+    a.reset(pos, hdg, 250, false); a.gearDown = false; a.gear = 0; a.flareCD = 0; a.flareBursts = 3
     stageLoadout(a, S.stage); Input.state.throttle = 1
     if (S.model.parent) scene.remove(S.model)
     S.model = Models.build(sp, { number: String(10 + floor(Math.random() * 80)) }); scene.add(S.model); a.model = S.model; Effects.attachFlames(S.model)
