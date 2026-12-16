@@ -18,6 +18,7 @@ const { chromium } = require('playwright'), path = require('path'), { pathToFile
       const st = S.stage + ':' + S.stageState
       if (st !== last) { last = st; out.push(`t=${S.time.toFixed(0)} stage ${st} stores ir=${pl.stores.ir} rdr=${pl.stores.rdr} gun=${pl.stores.gun} fl=${pl.stores.flares} fuel=${Math.round(pl.fuel)} enemies=${S.enemies.filter(e => !e.a.crashed).length}`) }
       if (S.stageState === 'fight' && S.spawned && !out.some(l => l.startsWith('spawn ' + S.stage))) { out.push('spawn ' + S.stage + ': ' + S.enemies.filter(e => !e.a.crashed).map(e => e.a.spec.id + '@' + (e.a.pos.distanceTo(pl.pos) / 1000).toFixed(1) + 'km').join(', ')) }
+      if (!S.locked && S.enemies.some(e => !e.a.crashed) && !(S.lockTry > 0)) { Input.press('lock'); S.lockTry = 15 } S.lockTry = (S.lockTry || 0) - 1
       if (cool <= 0 && S.locked) { S.weapon = pl.stores.ir > 0 ? 'ir' : 'rdr'; Input.press('fire'); cool = 3 }
       // keep pointing at the locked target
       if (S.locked) { const d = S.locked.pos.clone().sub(pl.pos).normalize(); pl.quat.setFromUnitVectors(new THREE.Vector3(0, 0, -1), d); pl.vel.copy(d).multiplyScalar(260) }

@@ -241,7 +241,8 @@ class Aircraft {
 
     // Yaw: sideslip command with weathervane stability and turn coordination.
     // Adverse yaw: without fly-by-wire the down-going aileron drags the nose away from the turn.
-    const betaCmd = this.input.yaw * 7 * DEG + (fbw ? 0 : this.input.roll * 2.2 * DEG * clamp(abs(this.alpha) / (10 * DEG), .3, 1.5))
+    // Positive yaw input (E / right pedal) swings the nose right, the same as nosewheel steering on the ground.
+    const betaCmd = -this.input.yaw * 7 * DEG + (fbw ? 0 : this.input.roll * 2.2 * DEG * clamp(abs(this.alpha) / (10 * DEG), .3, 1.5))
     const yawRate = wv.y - 2.6 * clamp(auth * 1.5, .1, 1) * (this.beta - betaCmd)
     this.omega.y = approach(this.omega.y, clamp(yawRate, -1, 1), 4, dt)
 
