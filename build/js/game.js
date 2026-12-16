@@ -99,9 +99,15 @@ const Game = (() => {
     // stretches a ~900x400 image over the whole screen (blurry). Touch devices render at real screen
     // density, capped per quality so mid-range phones keep their frame rate (dynamic resolution still
     // steps down on slow GPUs, never below 1 CSS pixel).
-    const dpr = devicePixelRatio || 1, touch = Input.touch || matchMedia('(pointer:coarse)').matches
-    const pr = touch ? max(min(dpr, 1), min(dpr, [1.25, 1.5, 2, 2.5][save.quality]) * dynScale)
-      : [.75, 1, 1, min(2, dpr)][save.quality] * dynScale
+    const dpr = devicePixelRatio || 1, touch = isTouch()
+    let pr
+    if (touch) {
+      // Density cap and pixel budget per quality (megapixels), so large tablets and older phones
+      // (e.g. Pixel 3 XL, 3.5x screen) are not asked for 2+ MP every frame.
+      const cap = [1.25, 1.5, 1.75, 2][save.quality], budget = [.6, .85, 1.1, 1.5][save.quality] * 1e6
+      const fit = Math.sqrt(budget / (innerWidth * innerHeight))
+      pr = max(min(dpr, 1), min(dpr, cap, fit) * dynScale)
+    } else pr = [.75, 1, 1, min(2, dpr)][save.quality] * dynScale
     renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight, false)
     camera.aspect = menuCam.aspect = innerWidth / innerHeight
     camera.updateProjectionMatrix(); menuCam.updateProjectionMatrix()
@@ -111,21 +117,25 @@ const Game = (() => {
   // Dynamic resolution: on slow GPUs the render scale drops (down to 55%) until the frame rate
   // holds ~40+ fps, and climbs back when there is headroom. A flight that needed the minimum
   // lowers the default quality one step for next time (unless the player picked it by hand).
-  let dynScale = 1, dynWin = [0, 0], dynGood = 0, dynLow = 0
+  let dynScale = 1, dynWin = [0, 0], dynGood = 0, dynLow = 0, dynCeil = 1
+  function isTouch() { return Input.touch || matchMedia('(pointer:coarse)').matches }
   function dynRes(rawDt) {
     if (window.__fixedRes) return // capture tools (dev/video.cjs) keep full resolution
     if (state !== 'flying') { dynWin[0] = dynWin[1] = 0; return }
     dynWin[0] += rawDt; dynWin[1]++
     if (dynWin[0] < 1.5) return
     const f = dynWin[1] / dynWin[0]; dynWin[0] = dynWin[1] = 0
-    if (f < 38 && dynScale > .56) { dynScale = max(.55, dynScale * .85); dynGood = 0; resize() }
-    else if (f > 56 && dynScale < 1) { if (++dynGood >= 3) { dynScale = min(1, dynScale * 1.1); dynGood = 0; resize() } }
+    // Phones aim for a steady 60 (below ~50 fps a touch screen feels stuttery); desktops for 40+.
+    // A scale that proved too slow becomes the ceiling, so the resolution does not flip back and forth.
+    const lowF = isTouch() ? 50 : 38
+    if (f < lowF && dynScale > .56) { dynCeil = dynScale * .97; dynScale = max(.55, dynScale * .85); dynGood = 0; resize() }
+    else if (f > 56 && dynScale < dynCeil) { if (++dynGood >= 3) { dynScale = min(dynCeil, dynScale * 1.1); dynGood = 0; resize() } }
     else dynGood = 0
-    if (dynScale <= .56 && f < 38) dynLow++
+    if (dynScale <= .56 && f < lowF) dynLow++
   }
   function autoQuality() {
     if (dynLow >= 4 && !save.qualityManual && save.quality > 0) { save.quality--; store(); UI.toast('Graphics set to ' + ['Low', 'Medium', 'High'][save.quality] + ' for smoother flying', 3500) }
-    dynLow = 0; if (dynScale !== 1) { dynScale = 1; resize() }
+    dynLow = 0; dynCeil = 1; if (dynScale !== 1) { dynScale = 1; resize() }
   }
   // Lost GPU context (driver reset, tab in background on mobile): recover instead of a frozen screen.
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (state === 'flying') pause() }, false)

@@ -570,7 +570,7 @@ const World = (() => {
     sun.castShadow = quality >= 2
     if (sun.castShadow) {
       // The shadow frustum only spans ~90 m around the aircraft: 1024 px is ~9 cm a texel at High.
-      const s = quality === 3 ? 2048 : 1024
+      const s = quality === 3 && !(typeof Input !== 'undefined' && Input.touch) ? 2048 : 1024
       sun.shadow.mapSize.set(s, s)
       const cam = sun.shadow.camera; cam.left = cam.bottom = -45; cam.right = cam.top = 45; cam.near = 1; cam.far = 600
       sun.shadow.bias = -.0004; sun.shadow.normalBias = .04

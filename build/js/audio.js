@@ -8,16 +8,24 @@ const Sound = (() => {
   let ctx = null, master, comp, buffers = {}, eng = null, warn = null, gun = null, enemies = new Map(), muted = false, inCockpit = false
   const P = (p, v, tc = .05) => p.setTargetAtTime(v, ctx.currentTime, tc)
 
+  // Noise buffers loop seamlessly: the tail is cross-faded into the head (an abrupt jump at the
+  // loop point - large for brown noise - clicked every few seconds).
   function noiseBuffer(kind, seconds = 3) {
-    const len = floor(ctx.sampleRate * seconds), b = ctx.createBuffer(1, len, ctx.sampleRate), d = b.getChannelData(0)
-    let last = 0, b0 = 0, b1 = 0, b2 = 0
-    for (let i = 0; i < len; i++) {
+    const len = floor(ctx.sampleRate * seconds), X = floor(ctx.sampleRate * .25), raw = new Float32Array(len + X)
+    let last = 0, b0 = 0, b1 = 0, b2 = 0, pop = 0, popK = 0
+    for (let i = 0; i < len + X; i++) {
       const w = Math.random() * 2 - 1
-      if (kind === 'white') d[i] = w
-      else if (kind === 'pink') { b0 = .99765 * b0 + w * .099046; b1 = .963 * b1 + w * .2965164; b2 = .57 * b2 + w * 1.0526913; d[i] = (b0 + b1 + b2 + w * .1848) * .2 }
-      else if (kind === 'brown') { last = (last + .02 * w) / 1.02; d[i] = last * 3.5 }
-      else if (kind === 'crackle') d[i] = Math.random() < .0016 ? (Math.random() * 2 - 1) * (.5 + Math.random()) : w * .03
+      if (kind === 'white') raw[i] = w
+      else if (kind === 'pink') { b0 = .99765 * b0 + w * .099046; b1 = .963 * b1 + w * .2965164; b2 = .57 * b2 + w * 1.0526913; raw[i] = (b0 + b1 + b2 + w * .1848) * .2 }
+      else if (kind === 'brown') { last = (last + .02 * w) / 1.02; raw[i] = last * 3.5 }
+      else if (kind === 'crackle') {
+        // Jet crackle: dense short bursts of noise (each ~0.5-2 ms, decaying), not single-sample spikes.
+        if (Math.random() < .0035) { pop = (.35 + Math.random() * .65) * (Math.random() < .5 ? -1 : 1); popK = Math.exp(-1 / (ctx.sampleRate * (.0004 + Math.random() * .0012))) }
+        raw[i] = pop * (.5 + .5 * w) + w * .03; pop *= popK
+      }
     }
+    const b = ctx.createBuffer(1, len, ctx.sampleRate), d = b.getChannelData(0)
+    for (let i = 0; i < len; i++) d[i] = i < X ? raw[len + i] * (1 - i / X) + raw[i] * (i / X) : raw[i]
     return b
   }
   function loop(buffer, rate = 1) { const s = ctx.createBufferSource(); s.buffer = buffer; s.loop = true; s.playbackRate.value = rate; s.loopStart = Math.random(); s.start(0, Math.random() * buffer.duration); return s }
@@ -43,15 +51,18 @@ const Sound = (() => {
   const echoLevel = d => 1 / (1 + d / 1500)
   const prevCam = new V3()
   const SOUND = 343, LEAD = .12
-  // Delay automation: each frame re-plans a linear ramp from the current delay to the value
-  // predicted LEAD seconds ahead. The slope (= Doppler pitch) stays continuous even when frames
-  // arrive late, so there is no warble or zipper noise; jumps are hard-set only on camera cuts.
-  function rampDelay(param, now, cur, target, slope, hard) {
-    if (hard) { param.cancelScheduledValues(now); param.setValueAtTime(target, now); return target }
-    const fut = clamp(target + slope * LEAD, .0005, 7.9)
-    const next = max(fut, cur - LEAD * .95)          // delay may shrink at most 0.95 s/s (20x pitch)
-    param.cancelScheduledValues(now); param.setValueAtTime(cur, now); param.linearRampToValueAtTime(next, now + LEAD)
-    return cur
+  // Delay automation: the delay glides toward the distance-based value with setTargetAtTime, which
+  // always continues from the value actually playing (no jump = no click), with the target led by
+  // the closing speed so the glide tracks a moving source without lag. Re-planning a ramp from an
+  // estimated value each frame (the old way) left tiny steps in the delay: ~9 clicks/s in flybys.
+  const TC = .08
+  function trackDelay(node, key, param, target, slope, hard, t) {
+    const st = node[key] || (node[key] = {})
+    if (hard || st.cur == null) { param.cancelScheduledValues(t); param.setValueAtTime(target, t); st.cur = st.tgt = target; st.t = t; return }
+    st.cur += (st.tgt - st.cur) * (1 - Math.exp(-max(0, t - st.t) / TC))
+    // Delay may shrink at most ~0.9 s per second (a source closing near the speed of sound).
+    st.tgt = max(clamp(target + slope * TC, .0005, 7.9), st.cur - .9 * TC); st.t = t
+    param.setTargetAtTime(st.tgt, t, TC)
   }
   // Physical propagation: delay = distance / c. Changing the delay continuously produces the
   // correct Doppler shift; a source approaching faster than sound is silent until it passes.
@@ -61,19 +72,14 @@ const Sound = (() => {
     const vr = node.lastD == null || snap ? 0 : (d - node.lastD) / max(dt, 1e-3)
     node.vr = (node.vr || 0) * .8 + (isFinite(vr) ? vr : 0) * .2
     const target = min(7.5, d / SOUND), hard = snap || node.lastD == null
-    // Current delay = where last frame's ramp has got to by now.
-    if (!hard) node.cur = node.cur + (node.next - node.cur) * clamp((t - node.t0) / LEAD, 0, 1)
-    node.cur = rampDelay(node.delay.delayTime, t, node.cur ?? target, target, node.vr / SOUND, hard)
-    node.next = max(clamp(target + node.vr / SOUND * LEAD, .0005, 7.9), node.cur - LEAD * .95); node.t0 = t
+    trackDelay(node, 'dl1', node.delay.delayTime, target, node.vr / SOUND, hard, t)
     node.lastD = d
     if (node.delay2) {
       const gy = World.surfaceAt(cam.position.x, cam.position.z)
       const ry = 2 * gy - src.pos.y, d2 = Math.hypot(src.pos.x - cam.position.x, ry - cam.position.y, src.pos.z - cam.position.z)
-      const t2 = min(7.5, d2 / SOUND), h2 = hard || node.cur2 == null
+      const t2 = min(7.5, d2 / SOUND), h2 = hard || !node.dl2
       const vr2 = h2 || node.lastD2 == null ? 0 : (d2 - node.lastD2) / max(dt, 1e-3); node.vr2 = (node.vr2 || 0) * .8 + (isFinite(vr2) ? vr2 : 0) * .2; node.lastD2 = d2
-      if (!h2) node.cur2 = node.cur2 + (node.next2 - node.cur2) * clamp((t - node.t02) / LEAD, 0, 1)
-      node.cur2 = rampDelay(node.delay2.delayTime, t, node.cur2 ?? t2, t2, node.vr2 / SOUND, h2)
-      node.next2 = max(clamp(t2 + node.vr2 / SOUND * LEAD, .0005, 7.9), node.cur2 - LEAD * .95); node.t02 = t
+      trackDelay(node, 'dl2', node.delay2.delayTime, t2, node.vr2 / SOUND, h2, t)
       const p2 = node.pan2
       if (p2.positionX) { p2.positionX.setTargetAtTime(src.pos.x, t, .02); p2.positionY.setTargetAtTime(ry, t, .02); p2.positionZ.setTargetAtTime(src.pos.z, t, .02) }
       // Reflection fades when the source is high above (grazing angle gets steep, ground absorbs).
@@ -282,7 +288,7 @@ const Sound = (() => {
     // Mix between the cockpit path and the external 3D path.
     if (camRef) {
       const snap = view !== lastView; lastView = view
-      const pr = propagate(eng, a, camRef, dt, snap)
+      const pr = propagate(eng, a, camRef, dt, snap); eng.camD = pr.d
       const ext = inCockpit ? 0 : 1.7 * pr.silent
       if (snap || camJump) { eng.ext.gain.cancelScheduledValues(t); eng.ext.gain.setValueAtTime(0, t); eng.ext.gain.setTargetAtTime(ext, t + .05, .08) }
       else P(eng.ext.gain, ext, .05)
@@ -311,8 +317,9 @@ const Sound = (() => {
     P(eng.blast.gain, (inCockpit ? .05 : .28) * pow(thrustFrac, 1.3) * 2.2)
     eng.buzzO.frequency.setTargetAtTime(45 + 75 * rpm, t, .1)
     P(eng.buzz.gain, .05 * rpm * (inCockpit ? .6 : 1))
-    const flutter = 1 + (Math.random() - .5) * .35
-    P(eng.ab.gain, (inCockpit ? .9 : 2.1) * ab * flutter, .03)
+    // Afterburner flutter: a slow random drift (a new random gain every frame was a frame-rate rattle).
+    eng.flut = (eng.flut || 0) * exp(-dt * 6) + (Math.random() - .5) * min(1, dt * 6) * 2.2
+    P(eng.ab.gain, (inCockpit ? .9 : 2.1) * ab * (1 + clamp(eng.flut, -.5, .5) * .35), .12)
     P(eng.ab2.gain, (inCockpit ? .4 : 1.1) * ab, .05)
     P(eng.cr.gain, (inCockpit ? .08 : .5) * ab)
     // Air: wind roar grows with dynamic pressure; AoA and sideslip make it rougher.
@@ -326,7 +333,7 @@ const Sound = (() => {
     P(eng.rum.gain, rolling * (inCockpit ? 1.1 : .7))
     if (rolling > 0 && Base.onPavement(a.pos.x, a.pos.z)) {
       eng.seam += a.groundSpeed * dt
-      if (eng.seam > 7.5) { eng.seam = 0; thump(70, .09, .25 * rolling) }
+      if (eng.seam > 7.5) { eng.seam = 0; thump(70, .09, .25 * rolling * (inCockpit ? 1 : .55 / (1 + (eng.camD || 0) / 40))) }
     }
     P(eng.out.gain, muted ? 0 : 1, .05)
 
