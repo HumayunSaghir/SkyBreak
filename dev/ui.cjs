@@ -1,6 +1,6 @@
 // UI flow test: menu clicks, pause, hangar dialog, mobile layout with touch controls.
 const { chromium, devices } = require('playwright'), path = require('path'), { pathToFileURL } = require('url')
-const url = pathToFileURL(path.join(__dirname, '..', 'build', 'index.html')).href
+const url = pathToFileURL(path.join(__dirname, '..', 'build', 'index.html')).href + '?dev'
 const shot = (p, n) => p.screenshot({ path: path.join(__dirname, n + '.jpg'), quality: 70 })
 ;(async () => {
   const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] })

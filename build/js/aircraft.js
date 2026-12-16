@@ -357,4 +357,9 @@ for (const a of AIRCRAFT) {
 const AIRCRAFT_BY_ID = Object.fromEntries(AIRCRAFT.map(a => [a.id, a]))
 // Unlock order for progression: first six are free.
 const STARTERS = ['f16c', 'mig21', 'mig29', 'f4e', 'm2000', 'jf17']
+// Hangar prices in coins (F-16 free). Roughly: one decent combat run buys an early jet; the
+// fifth-generation fighters are long-term goals.
+const JET_COST = { f16c: 0, mig21: 300, f4e: 400, jf17: 500, m2000: 600, mig29: 800, gripen: 1000, fa18e: 1300, j10c: 1600, rafale: 2000, typhoon: 2400, f14: 2800, f15e: 3200, su30mki: 3600, su35: 4200, j35: 4800, f35: 5500, j20: 6200, su57: 7000, f22: 8000 }
+// Alternative: unlock by watching rewarded ads (progress is kept between sessions).
+const adsToUnlock = id => JET_COST[id] <= 800 ? 1 : JET_COST[id] <= 2400 ? 2 : JET_COST[id] <= 4800 ? 3 : 4
 const UNLOCK_XP = { f16c: 0, mig21: 0, mig29: 0, f4e: 0, m2000: 0, jf17: 0, gripen: 600, fa18e: 900, j10c: 1200, rafale: 1600, typhoon: 2000, f14: 2400, f15e: 2900, su30mki: 3400, su35: 4000, j35: 4700, f35: 5400, j20: 6200, su57: 7000, f22: 8000 }

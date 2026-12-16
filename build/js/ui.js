@@ -4,11 +4,12 @@ const UI = (() => {
   const dlg = $('#dlg')
   const sel = { mode: 'free' }
   const JET = '<svg viewBox="0 0 40 40"><path d="M20 2l2.4 9 .6 7 13 7v3l-13-3-.6 7 4.6 4v2l-7-2-7 2v-2l4.6-4-.6-7-13 3v-3l13-7 .6-7z"/></svg>'
-  let rewardFlight = null
 
-  // Development builds (opened from disk, or any URL with ?dev) have every aircraft unlocked for testing.
-  const DEV = location.protocol === 'file:' || /[?&]dev\b/.test(location.search)
-  const isUnlocked = id => DEV || save.xp >= UNLOCK_XP[id] || save.unlocked.includes(id) || rewardFlight === id
+  // Development builds (any URL with ?dev) have every aircraft unlocked for testing.
+  const DEV = /[?&]dev\b/.test(location.search)
+  const isUnlocked = id => DEV || !JET_COST[id] || save.unlocked.includes(id)
+  const coinFmt = n => Math.round(n).toLocaleString('en-US')
+  function unlockJet(id, how) { if (!save.unlocked.includes(id)) save.unlocked.push(id); store(); refreshRank(); showAircraft(); toast(AIRCRAFT_BY_ID[id].name + ' unlocked' + (how ? ' — ' + how : '') + '!'); Sound.fx.beep && Sound.fx.beep(1100, .15) }
   const rank = () => { let r = RANKS[0]; for (const x of RANKS) if (save.xp >= x[0]) r = x; return r }
 
   function toast(text, ms = 2600) { const t = $('#toast'); t.textContent = text; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), ms) }
@@ -59,6 +60,7 @@ const UI = (() => {
     $('#rankName').textContent = r[1]
     $('#xpBar').style.width = next ? ((save.xp - r[0]) / (next[0] - r[0]) * 100) + '%' : '100%'
     $('#xpText').textContent = save.xp + ' XP' + (next ? ' · next ' + next[0] : '')
+    $('#coinText').textContent = coinFmt(save.coins)
   }
   // Segmented readouts (12 ticks) with the real figure alongside.
   function statBars(a) {
@@ -78,19 +80,19 @@ const UI = (() => {
     }).join('')
   }
   // Fleet order follows the unlock path, so the strip reads as a progression.
-  const FLEET = AIRCRAFT.slice().sort((a, b) => UNLOCK_XP[a.id] - UNLOCK_XP[b.id] || AIRCRAFT.indexOf(a) - AIRCRAFT.indexOf(b))
+  const FLEET = AIRCRAFT.slice().sort((a, b) => JET_COST[a.id] - JET_COST[b.id] || AIRCRAFT.indexOf(a) - AIRCRAFT.indexOf(b))
   const shortName = a => a.name.replace(/^(Dassault|Saab|Eurofighter)\s+/, '').replace(/\s+(Fighting Falcon|Strike Eagle|Super Hornet|Lightning II|Phantom II|Tomcat|Raptor|Thunder Block III)$/, '')
   // Bottom strip with every aircraft as a silhouette card.
   function fleet() {
     const el = $('#fleetList')
     if (!el.children.length) {
-      el.innerHTML = FLEET.map(a => '<button data-id="' + a.id + '" title="' + esc(a.name) + (UNLOCK_XP[a.id] ? ' (unlocks at ' + UNLOCK_XP[a.id] + ' XP)' : '') + '">' + planform(a) + '<span></span></button>').join('')
+      el.innerHTML = FLEET.map(a => '<button data-id="' + a.id + '" title="' + esc(a.name) + (JET_COST[a.id] ? ' (' + coinFmt(JET_COST[a.id]) + ' coins)' : '') + '">' + planform(a) + '<span></span></button>').join('')
       el.querySelectorAll('button').forEach(b => b.onclick = () => { Sound.init(); Sound.fx.click(); save.aircraft = b.dataset.id; store(); showAircraft() })
     }
     el.querySelectorAll('button').forEach(b => {
       const a = AIRCRAFT_BY_ID[b.dataset.id], lock = !isUnlocked(a.id)
       b.classList.toggle('on', a.id === save.aircraft); b.classList.toggle('locked', lock)
-      b.querySelector('span').innerHTML = lock ? '<span class="lock">' + LOCK + esc(shortName(a)) + '</span>'
+      b.querySelector('span').innerHTML = lock ? '<span class="lock">' + LOCK + esc(shortName(a)) + ' · ' + coinFmt(JET_COST[a.id]) + '</span>'
         : esc(shortName(a))
       if (a.id === save.aircraft) {
         const r = el.getBoundingClientRect(), br = b.getBoundingClientRect()
@@ -112,11 +114,14 @@ const UI = (() => {
       ['G limits', `+${a.gMax} / ${a.gMin}`], ['Armament', `Gun ${a.gun} · ${a.ir} IR · ${a.rdr} radar`],
       ['Controls', a.fbw ? (a.tvc ? 'FBW + thrust vectoring' : 'Fly-by-wire') : 'Hydro-mechanical']
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')
-    const locked = !isUnlocked(a.id), fb = $('#fly')
-    fb.classList.toggle('locked', locked)
-    fb.innerHTML = locked
-      ? `<span>Fly once<small>Watch a short ad, or reach ${UNLOCK_XP[a.id]} XP to unlock</small></span>${LOCK}`
-      : `<span>Launch</span>${Input.touch ? '' : '<kbd>Enter</kbd>'}`
+    const locked = !isUnlocked(a.id), fb = $('#fly'), cost = JET_COST[a.id], can = save.coins >= cost
+    fb.classList.toggle('locked', locked && !can); fb.classList.toggle('buy', locked && can)
+    fb.innerHTML = !locked ? `<span>Launch</span>${Input.touch ? '' : '<kbd>Enter</kbd>'}`
+      : can ? `<span>Unlock · ${coinFmt(cost)} coins<small>You have ${coinFmt(save.coins)} coins</small></span>${LOCK}`
+      : `<span>${coinFmt(cost)} coins to unlock<small>You have ${coinFmt(save.coins)} · earn coins in Combat, landings and flights</small></span>${LOCK}`
+    const ab = $('#adUnlock'), need = adsToUnlock(a.id), got = min(need, (save.adProg || {})[a.id] || 0)
+    ab.hidden = !locked
+    if (locked) ab.innerHTML = `<span>▶ Watch ${need - got > 1 ? (need - got) + ' ads' : 'ad'} to unlock<small>Free · progress is saved</small></span><span class="pips">${Array.from({ length: need }, (_, i) => '<i class="' + (i < got ? 'on' : '') + '"></i>').join('')}</span>`
     fleet()
     Game.showPreview(a.id)
   }
@@ -161,13 +166,36 @@ const UI = (() => {
     Sound.init()
     const id = save.aircraft
     if (!isUnlocked(id)) {
-      const ok = await Portal.rewarded()
-      if (!ok) return toast('Ad not available — earn XP to unlock this aircraft')
-      rewardFlight = id
+      const cost = JET_COST[id]
+      if (save.coins < cost) return toast(`Need ${coinFmt(cost - save.coins)} more coins — or watch ads to unlock`)
+      save.coins -= cost; unlockJet(id, coinFmt(cost) + ' coins spent')
+      return
     }
     await Portal.commercialBreak()
     if (sel.mode === 'school' && !['f16c', 'mig29', 'm2000', 'jf17', 'mig21', 'f4e'].includes(id) && !save.tutorialDone) toast('Tip: flight school works with any aircraft')
     Game.start({ aircraft: id, mode: sel.mode, map: save.map, time: save.time, weather: save.weather, assisted: save.model === 'assisted', difficulty: save.difficulty })
+  }
+
+  async function adUnlock() {
+    Sound.init()
+    const id = save.aircraft; if (isUnlocked(id)) return
+    const ok = await Portal.rewarded()
+    if (!ok) return toast('Ad not available right now — try again in a moment')
+    save.adProg = save.adProg || {}; save.adProg[id] = (save.adProg[id] || 0) + 1; store()
+    if (save.adProg[id] >= adsToUnlock(id)) unlockJet(id, 'thanks for watching')
+    else { toast(`${save.adProg[id]} of ${adsToUnlock(id)} ads watched`); showAircraft() }
+  }
+
+  // Combat revive: offered once per run when the player goes down mid-stage.
+  function revive(stage, onYes, onNo) {
+    let left = 9, done = false
+    const finish = f => { if (done) return; done = true; clearInterval(h); dlg.close(); f() }
+    open(`<div class="revive"><h2>Shot down in stage ${stage}</h2><p style="color:#c7d3df">Watch a short ad to get back in the fight: full repair, rearmed, same stage.</p><div class="big" id="rvT">${left}</div>
+      <div class="actions" style="justify-content:center"><button id="rvNo">No thanks</button><button class="primary" id="rvYes">▶ Revive</button></div></div>`, () => {
+      $('#rvYes').onclick = () => finish(onYes); $('#rvNo').onclick = () => finish(onNo)
+    })
+    dlg.oncancel = e => e.preventDefault()
+    const h = setInterval(() => { left--; const t = $('#rvT'); if (t) t.textContent = left; if (left <= 0) finish(onNo) }, 1000)
   }
 
   // ---- Dialogs ----
@@ -179,9 +207,9 @@ const UI = (() => {
   function hangar() {
     const cards = AIRCRAFT.map(a => {
       const lock = !isUnlocked(a.id)
-      return `<button data-id="${a.id}" class="${a.id === save.aircraft ? 'on' : ''} ${lock ? 'locked' : ''}">${JET}<span><b>${a.name}</b><small>${lock ? '🔒 ' + UNLOCK_XP[a.id] + ' XP' : a.country + ' · M' + a.maxMach.toFixed(1)}</small></span></button>`
+      return `<button data-id="${a.id}" class="${a.id === save.aircraft ? 'on' : ''} ${lock ? 'locked' : ''}">${JET}<span><b>${a.name}</b>        <small>${lock ? '🔒 ' + coinFmt(JET_COST[a.id]) + ' coins' : a.country + ' · M' + a.maxMach.toFixed(1)}</small></span></button>`
     }).join('')
-    open(`<h2>Hangar</h2><p style="color:#9fb2c6;margin-top:0">${save.xp} XP · Earn XP by flying, landing and shooting down enemies.</p><div class="grid">${cards}</div><div class="actions"><button data-close>Close</button></div>`, () => {
+    open(`<h2>Hangar</h2><p style="color:#9fb2c6;margin-top:0">${coinFmt(save.coins)} coins · Earn coins in combat, landings and flights.</p><div class="grid">${cards}</div><div class="actions"><button data-close>Close</button></div>`, () => {
       dlg.querySelectorAll('.grid button').forEach(b => b.onclick = () => { save.aircraft = b.dataset.id; store(); showAircraft(); dlg.close() })
     })
   }
@@ -203,7 +231,7 @@ const UI = (() => {
       $('#sS').oninput = e => { save.sensitivity = +e.target.value; store() }
       $('#sI').onchange = e => { save.invertPitch = e.target.checked; store() }
       $('#sF').onchange = e => { save.fps = e.target.checked; store() }
-      $('#sReset').onclick = () => { if (confirm('Reset all XP and unlocks?')) { Object.assign(save, { xp: 0, kills: 0, unlocked: [], best: 0, landings: 0, flights: 0 }); store(); refreshRank(); showAircraft(); dlg.close() } }
+      $('#sReset').onclick = () => { if (confirm('Reset all XP and unlocks?')) { Object.assign(save, { xp: 0, kills: 0, unlocked: [], best: 0, landings: 0, flights: 0, coins: 0, adProg: {} }); store(); refreshRank(); showAircraft(); dlg.close() } }
       if (inFlight) dlg.addEventListener('close', pauseMenu, { once: true })
     })
   }
@@ -241,18 +269,20 @@ const UI = (() => {
     })
   }
 
-  function exitToMenu() { rewardFlight = null; Game.toMenu(); refreshRank(); showAircraft() }
+  function exitToMenu() { Game.toMenu(); refreshRank(); showAircraft() }
 
   function results(r) {
     const title = r.success ? (r.mode === 'landing' ? 'Good landing!' : 'Mission complete') : r.reason === 'Ejected safely' ? 'Ejected' : 'Mission over'
     const best = r.best == null ? '—' : (save.units === 'metric' ? (-r.best).toFixed(1) + ' m/s' : round(-r.best * 196.85) + ' fpm')
-    const unl = r.unlocked.length ? `<p style="color:#ffc24a"><b>Unlocked:</b> ${r.unlocked.map(a => a.name).join(', ')}</p>` : ''
+    const unl = r.unlocked.length ? `<p style="color:#ffc24a"><b>Now affordable:</b> ${r.unlocked.map(a => a.name).join(', ')}</p>` : ''
     open(`<h2>${title}</h2><p style="color:#c7d3df">${r.reason}</p>
       <div class="result"><span>Flight time</span><b>${floor(r.air / 60)}:${String(r.air % 60).padStart(2, '0')}</b>
       ${r.mode === 'combat' ? `<span>Kills</span><b>${r.kills}</b><span>Stages cleared</span><b>${r.wave}</b>` : ''}
       <span>Landings</span><b>${r.landings}</b><span>Softest touchdown</span><b>${best}</b>
-      <span>Peak G</span><b>${r.gPeak.toFixed(1)} G</b><span>XP earned</span><b>+${r.xp}</b></div>${unl}
-      <div class="actions"><button id="rMenu">Hangar</button><button class="primary" id="rAgain">Fly again</button></div>`, () => {
+      <span>Peak G</span><b>${r.gPeak.toFixed(1)} G</b><span>XP earned</span><b>+${r.xp}</b>
+      <span>Coins earned</span><b style="color:#ffc24a" id="rCoins">+${coinFmt(r.coins)}</b><span>Total coins</span><b id="rTotal">${coinFmt(save.coins)}</b></div>${unl}
+      <div class="actions">${r.coins > 0 ? '<button id="rDouble">▶ Double coins</button>' : ''}<button id="rMenu">Hangar</button><button class="primary" id="rAgain">Fly again</button></div>`, () => {
+      if ($('#rDouble')) $('#rDouble').onclick = async e => { const b = e.currentTarget; b.disabled = true; const ok = await Portal.rewarded(); if (!ok) { b.disabled = false; return toast('Ad not available right now') } save.coins += r.coins; store(); refreshRank(); $('#rCoins').textContent = '+' + coinFmt(r.coins * 2); $('#rTotal').textContent = coinFmt(save.coins); b.textContent = 'Coins doubled ✓' }
       $('#rMenu').onclick = () => { dlg.close(); exitToMenu() }
       $('#rAgain').onclick = async () => { dlg.close(); const o = Game.session.opts; await Portal.commercialBreak(); Game.start(o) }
     })
@@ -270,6 +300,7 @@ const UI = (() => {
     $('#prevAc').onclick = () => step(-1); $('#nextAc').onclick = () => step(1)
     $('#fleetList').addEventListener('wheel', e => { if (abs(e.deltaY) > abs(e.deltaX)) { e.preventDefault(); const el = e.currentTarget; el.style.scrollBehavior = 'auto'; el.scrollLeft += e.deltaY; el.style.scrollBehavior = '' } }, { passive: false })
     $('#fly').onclick = fly
+    $('#adUnlock').onclick = adUnlock
     document.querySelectorAll('[data-open]').forEach(b => b.onclick = () => ({ settings, controls, credits })[b.dataset.open](false))
     $('#pauseBtn').onclick = e => { e.currentTarget.blur(); Game.pause() }
     $('#camBtn').onclick = () => Input.press('camera')
@@ -288,5 +319,5 @@ const UI = (() => {
     addEventListener('keydown', e => { if (Game.state === 'menu' && !dlg.open) { if (e.key === 'ArrowLeft') step(-1); if (e.key === 'ArrowRight') step(1); if (e.key === 'Enter') fly() } })
   }
   boot()
-  return { results, pauseMenu, toast, open }
+  return { results, pauseMenu, toast, open, revive }
 })()

@@ -72,10 +72,13 @@ const Game = (() => {
     Models.animate(nx, { pitch: 0, roll: 0, gear: 1 })
     nx.position.y = spec.gear.h + DISC_H
     nx.traverse(o => { if (o.isMesh) o.castShadow = true })
+    // Models replaced while another background compile is still polling must not be disposed yet.
+    const drop = m => { if (showPreview.busy > 0) (showPreview.trash = showPreview.trash || []).push(m); else disposeTree(m) }
     const swap = () => {
+      if (showPreview.busy > 0 && --showPreview.busy === 0 && showPreview.trash) { showPreview.trash.forEach(disposeTree); showPreview.trash = null }
       menuScene.remove(nx); nx.position.set(0, spec.gear.h + DISC_H, 0)
-      if (previewId !== id) { disposeTree(nx); return }
-      if (preview) { turntable.remove(preview); disposeTree(preview) }
+      if (previewId !== id) { drop(nx); return }
+      if (preview) { turntable.remove(preview); drop(preview) }
       preview = nx
       const R = spec.length * .6 + 1.6
       disc.scale.set(R, 1, R); glowRing.scale.set(R, R, 1); glowRing2.scale.set(R, R, 1); halo.scale.set(R, R, 1)
@@ -84,7 +87,7 @@ const Game = (() => {
     }
     // Compile the new jet's shaders in the background (parallel compile where supported) while the
     // current one keeps turning, then swap: no hitch on selection.
-    if (preview && renderer.compileAsync) { nx.position.set(0, -2000, 0); menuScene.add(nx); renderer.compileAsync(menuScene, menuCam).then(swap, swap) }
+    if (preview && renderer.compileAsync) { nx.position.set(0, -2000, 0); menuScene.add(nx); showPreview.busy = (showPreview.busy || 0) + 1; renderer.compileAsync(menuScene, menuCam).then(swap, swap) }
     else swap()
   }
 
@@ -177,7 +180,7 @@ const Game = (() => {
     a.onHitSound = () => { Sound.fx.hit(); HUD.message('HIT', '#ff4a3a', 1) }
     S = {
       opts, mode: opts.mode, player: a, model, enemies: [], view: 'chase', weapon: 'gun', locked: null,
-      stage: 0, stageState: 'takeoff', stageTimer: 0, stagesCleared: 0, queue: [], spawned: 0, kills: 0, time: 0, airTime: 0, xp: 0, landings: 0, bestLanding: null, rearm: 0,
+      coins: 0, revived: false, stage: 0, stageState: 'takeoff', stageTimer: 0, stagesCleared: 0, queue: [], spawned: 0, kills: 0, time: 0, airTime: 0, xp: 0, landings: 0, bestLanding: null, rearm: 0,
       cam: { q: new Q4(), pos: new V3(), flyby: null, prev: new V3(), vel: new V3(), shake: 0 },
       endT: 0, ended: false, result: null, tutorial: opts.mode === 'school' ? 0 : -1, elev, touchdownT: 0, stoppedT: 0
     }
@@ -280,7 +283,8 @@ const Game = (() => {
       if (!S.queue.length && !S.enemies.some(e => !e.a.crashed)) {
         S.stageState = 'cleared'; S.stageTimer = 4; S.stagesCleared = S.stage
         HUD.message(`STAGE ${S.stage} CLEARED`, '#59ff8a', 4); Sound.fx.beep(1100, .25)
-        S.xp += 80 * S.stage
+        S.xp += 80 * S.stage; S.coins += 40 * S.stage
+        HUD.message(`+${40 * S.stage} coins`, '#ffd257', 4)
         if (S.stage > (save.bestStage || 0)) { save.bestStage = S.stage; store() }
         if (S.stage % 2 === 0) Portal.happy()
       }
@@ -315,7 +319,7 @@ const Game = (() => {
     Sound.removeEnemy(e.id)
     if (S.locked === a) S.locked = null
     if (a.killedBy === S.player) {
-      S.kills++; S.xp += [100, 150, 220][S.opts.difficulty]
+      S.kills++; S.xp += [100, 150, 220][S.opts.difficulty]; S.coins += 25
       const left = S.enemies.filter(x => !x.a.crashed).length + (S.queue ? S.queue.length : 0)
       HUD.message('SPLASH ONE — ' + a.spec.name + (left ? ` · ${left} left` : ''), '#ffc24a', 4)
     }
@@ -539,7 +543,7 @@ const Game = (() => {
     $('#tutorial').innerHTML = `<small>LESSON ${S.tutorial + 1}/${LESSON.length}</small><br>${Input.touch ? touchText(text) : text}`
     if (check(S.player)) {
       S.tutorial++; Sound.fx.beep(1100, .1); S.xp += 30
-      if (S.tutorial >= LESSON.length) { save.tutorialDone = true; S.xp += 300; store(); HUD.message('Flight school complete! +300 XP', '#ffc24a', 6); setTimeout(() => end('Lesson complete', true), 2500) }
+      if (S.tutorial >= LESSON.length) { save.tutorialDone = true; S.xp += 300; S.coins += 300; store(); HUD.message('Flight school complete! +300 XP', '#ffc24a', 6); setTimeout(() => end('Lesson complete', true), 2500) }
     }
   }
 
@@ -614,7 +618,7 @@ const Game = (() => {
     tutorialUpdate()
     // Out-of-area warning.
     if (hypot(a.pos.x, a.pos.z) > 40000 && !a.crashed && (S.time * 2 | 0) % 6 === 0) HUD.message('Leaving the area — turn back', '#ffc24a', .6)
-    if (S.ended) { S.endT += dt; if (S.endT > 3.5 && !S.result) showResults() }
+    if (S.ended) { S.endT += dt; if (S.endT > 3.5 && !S.result) { if (canRevive()) offerRevive(); else showResults() } }
   }
 
   function playerEvent(ev) {
@@ -630,7 +634,7 @@ const Game = (() => {
       if (S.airTime > 20 || S.mode === 'landing') {
         S.landings++; save.landings++
         const bonus = { Butter: 150, Smooth: 110, Good: 70, Firm: 35 }[ev.grade.split(' ')[0]] || 10
-        S.xp += bonus; S.bestLanding = S.bestLanding == null ? ev.vy : max(S.bestLanding, ev.vy)
+        S.xp += bonus; S.coins += { Butter: 40, Smooth: 30, Good: 20, Firm: 10 }[ev.grade.split(' ')[0]] || 0; S.bestLanding = S.bestLanding == null ? ev.vy : max(S.bestLanding, ev.vy)
       }
       S.cam.shake = clamp(-ev.vy * .08, .05, .5)
     }
@@ -667,12 +671,40 @@ const Game = (() => {
     const a = S.player
     const air = round(S.airTime)
     S.xp += floor(air / 10)
-    if (S.success && S.mode === 'landing') S.xp += 50
-    const before = save.xp
-    save.xp += S.xp; save.kills += S.kills; save.best = max(save.best, S.kills); store()
-    const unlocked = AIRCRAFT.filter(x => UNLOCK_XP[x.id] > before && UNLOCK_XP[x.id] <= save.xp)
+    if (S.success && S.mode === 'landing') { S.xp += 50; S.coins += 60 }
+    S.coins += min(60, floor(air / 20))
+    const before = save.coins
+    save.xp += S.xp; save.coins += S.coins; save.kills += S.kills; save.best = max(save.best, S.kills); store()
+    const unlocked = AIRCRAFT.filter(x => JET_COST[x.id] > before && JET_COST[x.id] <= save.coins && !save.unlocked.includes(x.id))
     state = 'over'
-    UI.results({ reason: S.reason, success: S.success, air, kills: S.kills, landings: S.landings, xp: S.xp, wave: S.stagesCleared, best: S.bestLanding, gPeak: a.gPeak, unlocked, mode: S.mode })
+    UI.results({ reason: S.reason, success: S.success, air, kills: S.kills, landings: S.landings, xp: S.xp, coins: S.coins, wave: S.stagesCleared, best: S.bestLanding, gPeak: a.gPeak, unlocked, mode: S.mode })
+  }
+
+  // ---- Revive (combat, once per run, rewarded ad) ----
+  function canRevive() { return S.mode === 'combat' && !S.success && !S.revived && S.stage > 0 && !S.ejectedByChoice }
+  function offerRevive() {
+    S.result = 'revive'
+    UI.revive(S.stage, async () => {
+      const ok = await Portal.rewarded()
+      if (ok && S) reviveNow(); else if (S) showResults()
+    }, () => { if (S) showResults() })
+  }
+  function reviveNow() {
+    const a = S.player, sp = a.spec, at = S.crashPos || a.pos
+    S.revived = true; S.ended = false; S.endT = 0; S.result = null; S.reason = null; S.ejected = false
+    // Fresh airframe above the fight, heading toward the nearest bandit.
+    const foe = S.enemies.filter(e => !e.a.crashed).sort((x, y) => x.a.pos.distanceTo(at) - y.a.pos.distanceTo(at))[0]
+    const pos = new V3(at.x, max(World.surfaceAt(at.x, at.z) + 1500, 3000), at.z)
+    const hdg = foe ? atan2(-(foe.a.pos.x - pos.x), -(foe.a.pos.z - pos.z)) : 0
+    a.reset(pos, hdg, 250, false); a.gearDown = false; a.gear = 0; a.flareCD = 0
+    stageLoadout(a, S.stage); Input.state.throttle = 1
+    if (S.model.parent) scene.remove(S.model)
+    S.model = Models.build(sp, { number: String(10 + floor(Math.random() * 80)) }); scene.add(S.model); a.model = S.model; Effects.attachFlames(S.model)
+    Weapons.clear()
+    Sound.buildEngine(sp)
+    S.cam.q.copy(a.quat); S.cam.flyby = null; S.cam.crashYaw = 0; S.crashPos = null; S.cam.shake = 0; S.view = 'chase'
+    state = 'flying'; Input.enabled = true; Input.clearPressed(); Portal.gameplay(true)
+    HUD.message('REVIVED — back in the fight!', '#59ff8a', 4)
   }
 
   // ---- Pause ----

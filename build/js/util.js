@@ -30,7 +30,7 @@ const save = {
   quality: matchMedia('(pointer:coarse)').matches ? 1 : 2,
   volume: 0.8, music: 0.5, units: 'metric', model: 'assisted', difficulty: 1,
   invertPitch: false, mouseAim: false, fps: false, sensitivity: 1,
-  xp: 0, kills: 0, flights: 0, landings: 0, best: 0, unlocked: [], aircraft: 'f16c', map: 0, time: 1, weather: 0,
+  xp: 0, kills: 0, flights: 0, landings: 0, best: 0, unlocked: [], coins: 0, adProg: {}, aircraft: 'f16c', map: 0, time: 1, weather: 0,
   tutorialDone: false
 }
 try { Object.assign(save, JSON.parse(localStorage.getItem('skybreak2') || '{}')) } catch (e) { }

@@ -24,6 +24,7 @@
   <header class="top">
     <div class="brand"><svg class="mark" viewBox="0 0 24 24"><path d="M12 3 22 20l-10-4.6L2 20z"/></svg><span>SKYBREAK</span></div>
     <div id="rank"><small>Rank</small><b id="rankName">Cadet</b><span class="xp"><i id="xpBar"></i></span><small id="xpText"></small></div>
+    <div id="coins" title="Coins: earned in combat, landings and flight; spend them on aircraft"><i>●</i><b id="coinText">0</b></div>
     <nav><button data-open="controls">Controls</button><button data-open="settings">Settings</button><button data-open="credits">Credits</button></nav>
   </header>
 
@@ -51,6 +52,7 @@
       <div class="field"><label>Flight model</label><div class="seg" id="fmSeg"></div></div>
       <div class="field" id="diffBox"><label>Enemy skill</label><div class="seg" id="diffSeg"></div></div>
     </div>
+    <button id="adUnlock" hidden></button>
     <button id="fly"></button>
   </section>
 
