@@ -22,9 +22,10 @@ const Portal = (() => {
     playing = on
     try { const target = platform === 'poki' ? sdk : sdk.game; on ? target.gameplayStart() : target.gameplayStop() } catch (e) { }
   }
-  // Ad between flights. Resolves when the game may continue.
+  // Ad between flights. Resolves when the game may continue. Poki and CrazyGames cap the ad
+  // frequency themselves, so every natural break is offered to them.
   async function commercialBreak() {
-    if (!ready || performance.now() - lastBreak < 120000) return
+    if (!ready) return
     lastBreak = performance.now()
     gameplay(false); Sound.suspend()
     try {

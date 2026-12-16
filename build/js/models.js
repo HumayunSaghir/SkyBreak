@@ -390,7 +390,7 @@ const Models = (() => {
         if (!b64) return resolve(false)
         delete MODEL_DATA[id]
         // Decode off the main thread's hot path (the browser decodes data: URLs asynchronously).
-        fetch('data:application/octet-stream;base64,' + b64).then(r => r.arrayBuffer()).catch(() => { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer }).then(buf => new GLTFLoader().parse(buf, '', gltf => prepareGLB(gltf.scene, AIRCRAFT_BY_ID[id]).then(h => { glbCache[id] = h }, e => console.warn('model', id, e)).then(() => resolve(!!glbCache[id])), e => { console.warn('model', id, e); resolve(false) }))
+        fetch('data:application/octet-stream;base64,' + b64).then(r => r.arrayBuffer()).catch(() => { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer }).then(buf => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(buf, '', gltf => prepareGLB(gltf.scene, AIRCRAFT_BY_ID[id]).then(h => { glbCache[id] = h }, e => console.warn('model', id, e)).then(() => resolve(!!glbCache[id])), e => { console.warn('model', id, e); resolve(false) }))
       }
       if (window.MODEL_DATA && MODEL_DATA[id]) return done()
       const s = document.createElement('script'); s.src = (window.MODEL_BASE || 'models/') + id + '.js'; s.onload = done; s.onerror = () => resolve(false)

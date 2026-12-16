@@ -1,0 +1,13 @@
+const { chromium } = require('playwright'), path = require('path'), { pathToFileURL } = require('url')
+;(async () => {
+  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] })
+  const p = await b.newPage({ viewport: { width: 800, height: 450 } }); const errs = []; p.on('pageerror', e => errs.push(e.message))
+  await p.addInitScript(() => localStorage.setItem('skybreak2', JSON.stringify({ quality: 0, tutorialDone: true })))
+  await p.goto(pathToFileURL(path.resolve('build/index.html')).href); await p.waitForSelector('#menu:not([hidden])', { timeout: 60000 })
+  await p.evaluate(() => Game.start({ aircraft: 'f16c', mode: 'combat', map: 0, time: 1, weather: 0, assisted: true, difficulty: 1 })); await p.waitForFunction(() => Game.state === 'flying')
+  await p.evaluate(async () => { const S = Game.session, a = S.player; a.reset(new THREE.Vector3(0, 3000, 0), 0, 260, false); a.gearDown = false; a.gear = 0; S.airTime = 10; for (let i = 0; i < 60 * 40 && S.stageState !== 'fight'; i++) { Game._step(1 / 30); if (i % 300 === 0) await new Promise(r => setTimeout(r, 0)) } })
+  await p.waitForTimeout(1500); await p.screenshot({ path: 'dev/sm-hud.jpg' })
+  await p.evaluate(() => { Game.session.player.crash('Shot down', true); for (let i = 0; i < 150; i++) Game._step(1 / 30) }); await p.waitForTimeout(500); await p.screenshot({ path: 'dev/sm-revive.jpg' })
+  await p.click('#rvNo'); await p.waitForTimeout(600); await p.screenshot({ path: 'dev/sm-results.jpg' })
+  console.log(errs.join('\n') || 'no errors'); await b.close()
+})()

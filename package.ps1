@@ -10,7 +10,7 @@ function New-Zip($srcDir, $zipPath) {
   $src = (Resolve-Path $srcDir).Path.TrimEnd('\')
   $zip = [IO.Compression.ZipFile]::Open($zipPath, 'Create')
   try {
-    Get-ChildItem $src -Recurse -File | ForEach-Object {
+    Get-ChildItem $src -Recurse -File | Where-Object { $_.Name -notin @('CANDIDATES.md', 'sources.json') } | ForEach-Object {
       $rel = $_.FullName.Substring($src.Length + 1).Replace('\', '/')
       [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, $rel, 'Optimal')
     }

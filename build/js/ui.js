@@ -6,7 +6,7 @@ const UI = (() => {
   const JET = '<svg viewBox="0 0 40 40"><path d="M20 2l2.4 9 .6 7 13 7v3l-13-3-.6 7 4.6 4v2l-7-2-7 2v-2l4.6-4-.6-7-13 3v-3l13-7 .6-7z"/></svg>'
 
   // Development builds (any URL with ?dev) have every aircraft unlocked for testing.
-  const DEV = /[?&]dev\b/.test(location.search)
+  const DEV = /[?&]dev\b/.test(location.search) && (location.protocol === 'file:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname))
   const isUnlocked = id => DEV || !JET_COST[id] || save.unlocked.includes(id)
   const coinFmt = n => Math.round(n).toLocaleString('en-US')
   function unlockJet(id, how) { if (!save.unlocked.includes(id)) save.unlocked.push(id); store(); refreshRank(); showAircraft(); toast(AIRCRAFT_BY_ID[id].name + ' unlocked' + (how ? ' — ' + how : '') + '!'); Sound.fx.beep && Sound.fx.beep(1100, .15) }
@@ -225,13 +225,13 @@ const UI = (() => {
       <div class="setrow">Show FPS<input id="sF" type="checkbox" ${save.fps ? 'checked' : ''}></div>
       <p style="color:#9fb2c6;font-size:12px">${inFlight ? 'Graphics quality changes apply on the next flight.' : 'High and Ultra enable shadows, denser terrain and more effects.'}</p>
       <div class="actions"><button id="sReset">Reset progress</button><button class="primary" data-close>Done</button></div>`, () => {
-      $('#sQ').onchange = e => { save.quality = +e.target.value; store(); Game.resize() }
+      $('#sQ').onchange = e => { save.quality = +e.target.value; save.qualityManual = true; store(); Game.resize() }
       $('#sU').onchange = e => { save.units = e.target.value; store(); if (!inFlight) showAircraft() }
       $('#sV').oninput = e => { save.volume = +e.target.value; store(); Sound.setVolume(save.volume) }
       $('#sS').oninput = e => { save.sensitivity = +e.target.value; store() }
       $('#sI').onchange = e => { save.invertPitch = e.target.checked; store() }
       $('#sF').onchange = e => { save.fps = e.target.checked; store() }
-      $('#sReset').onclick = () => { if (confirm('Reset all XP and unlocks?')) { Object.assign(save, { xp: 0, kills: 0, unlocked: [], best: 0, landings: 0, flights: 0, coins: 0, adProg: {} }); store(); refreshRank(); showAircraft(); dlg.close() } }
+      $('#sReset').onclick = e => { const b = e.currentTarget; if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Tap again to erase all progress'; b.style.color = '#ff6a5a'; setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = 'Reset progress'; b.style.color = '' } }, 4000); return } { Object.assign(save, { xp: 0, kills: 0, unlocked: [], best: 0, landings: 0, flights: 0, coins: 0, adProg: {} }); store(); refreshRank(); showAircraft(); dlg.close() } }
       if (inFlight) dlg.addEventListener('close', pauseMenu, { once: true })
     })
   }

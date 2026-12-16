@@ -95,13 +95,34 @@ const Game = (() => {
   function resize() {
     // High renders at CSS-pixel resolution with MSAA (measured: integrated GPUs hold 60+ fps);
     // Ultra goes to the display's native density.
-    const pr = [.75, 1, 1, min(2, devicePixelRatio)][save.quality]
+    const pr = [.75, 1, 1, min(2, devicePixelRatio)][save.quality] * dynScale
     renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight, false)
     camera.aspect = menuCam.aspect = innerWidth / innerHeight
     camera.updateProjectionMatrix(); menuCam.updateProjectionMatrix()
     HUD.resize(); Effects.resize(innerHeight, camera.fov)
   }
   addEventListener('resize', resize)
+  // Dynamic resolution: on slow GPUs the render scale drops (down to 55%) until the frame rate
+  // holds ~40+ fps, and climbs back when there is headroom. A flight that needed the minimum
+  // lowers the default quality one step for next time (unless the player picked it by hand).
+  let dynScale = 1, dynWin = [0, 0], dynGood = 0, dynLow = 0
+  function dynRes(rawDt) {
+    if (state !== 'flying') { dynWin[0] = dynWin[1] = 0; return }
+    dynWin[0] += rawDt; dynWin[1]++
+    if (dynWin[0] < 1.5) return
+    const f = dynWin[1] / dynWin[0]; dynWin[0] = dynWin[1] = 0
+    if (f < 38 && dynScale > .56) { dynScale = max(.55, dynScale * .85); dynGood = 0; resize() }
+    else if (f > 56 && dynScale < 1) { if (++dynGood >= 3) { dynScale = min(1, dynScale * 1.1); dynGood = 0; resize() } }
+    else dynGood = 0
+    if (dynScale <= .56 && f < 38) dynLow++
+  }
+  function autoQuality() {
+    if (dynLow >= 4 && !save.qualityManual && save.quality > 0) { save.quality--; store(); UI.toast('Graphics set to ' + ['Low', 'Medium', 'High'][save.quality] + ' for smoother flying', 3500) }
+    dynLow = 0; if (dynScale !== 1) { dynScale = 1; resize() }
+  }
+  // Lost GPU context (driver reset, tab in background on mobile): recover instead of a frozen screen.
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (state === 'flying') pause() }, false)
+  canvas.addEventListener('webglcontextrestored', () => { location.reload() }, false)
   renderer.shadowMap.enabled = true
 
   // Drag-to-rotate in the hangar.
@@ -732,7 +753,7 @@ const Game = (() => {
   })
 
   function toMenu() {
-    clearSession(); state = 'menu'; Input.enabled = false
+    clearSession(); state = 'menu'; Input.enabled = false; autoQuality()
     $('#flight').hidden = true; $('#menu').hidden = false; document.body.className = 'menu'
     HUD.clear(); Portal.gameplay(false)
     renderer.shadowMap.enabled = true
@@ -745,7 +766,8 @@ const Game = (() => {
     try { frameBody(now) } catch (e) { console.error(e) }
   }
   function frameBody(now) {
-    const dt = clamp((now - last) / 1000, 0, .05); last = now
+    const rawDt = (now - last) / 1000, dt = clamp(rawDt, 0, .05); last = now
+    if (rawDt > 0 && rawDt < .5) dynRes(rawDt)
     fpsAcc[0] += dt; fpsAcc[1]++; if (fpsAcc[0] > .5) { fps = fpsAcc[1] / fpsAcc[0]; fpsAcc[0] = fpsAcc[1] = 0 }
     if (state === 'menu') renderMenu(dt)
     else if (S) {

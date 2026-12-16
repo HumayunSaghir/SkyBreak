@@ -382,16 +382,18 @@ const HUD = (() => {
     ils(s, anchor.x, anchor.y, cockpit ? 70 : 64)
     glowOff()
     warnings(s, a, mob ? H * .3 : H * .22)
-    let my = mob ? H / 2 - 60 : cockpit ? H * .12 : H * .72
+    // Short frames (small portal iframes): the stack grows upward so it never covers the bottom panels.
+    const small = !mob && H < 620, lh = small ? 24 : 28
+    let my = mob ? H / 2 - 60 : cockpit ? H * .12 : small ? min(H * .72, H - 150 - (msgs.length - 1) * lh) : H * .72
     for (const m of msgs) {
       g.globalAlpha = min(1, m.t * 1.5)
-      font(15, 700); const w = g.measureText(m.text).width + 22
-      g.fillStyle = 'rgba(4,12,20,.55)'; g.beginPath(); g.roundRect(W / 2 - w / 2, my - 17, w, 24, 6); g.fill()
-      text(m.text, W / 2, my, 15, 'center', m.color === '#59ff8a' ? WHITE : m.color)
-      my += 28
+      const fs = small ? 13 : 15; font(fs, 700); const w = g.measureText(m.text).width + 22
+      g.fillStyle = 'rgba(4,12,20,.55)'; g.beginPath(); g.roundRect(W / 2 - w / 2, my - fs - 2, w, fs + 9, 6); g.fill()
+      text(m.text, W / 2, my, fs, 'center', m.color === '#59ff8a' ? WHITE : m.color)
+      my += lh
     }
     g.globalAlpha = 1
-    if (s.banner) { const y = mob ? 54 : 30; text(s.banner.title, W / 2, y, mob ? 15 : 17, 'center', '#ffc24a'); text(s.banner.sub, W / 2, y + 17, 12, 'center', WHITE) }
+    if (s.banner) { const y = mob ? 54 : H < 620 ? 62 : 30; text(s.banner.title, W / 2, y, mob ? 15 : 17, 'center', '#ffc24a'); text(s.banner.sub, W / 2, y + 17, 12, 'center', WHITE) }
     drawRadar(s, a)
     if (s.fps) text(round(s.fps) + ' FPS', mob ? W / 2 : 14, mob ? H - 8 : 20, 12, mob ? 'center' : 'left', CYAN)
     drawVignette(a)

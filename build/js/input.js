@@ -14,7 +14,11 @@ const Input = (() => {
     KeyG: 'gear', KeyR: 'weapon', KeyT: 'lock', KeyF: 'flare', KeyC: 'camera', Escape: 'pause', KeyP: 'pause', KeyH: 'hud', KeyM: 'mute',
     KeyX: 'thrIdle', Tab: 'lock', KeyV: 'camera', KeyL: 'eject'
   }
+  // Inside a portal iframe, Space / arrows / Page keys would scroll the host page: never let them.
+  const SCROLL_KEYS = /^(Space|Arrow|Page|Home|End)/
+  const typing = t => t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')
   addEventListener('keydown', e => {
+    if (SCROLL_KEYS.test(e.code) && !typing(e.target) && !(e.code === 'Space' && !enabled && e.target && e.target.tagName === 'BUTTON')) e.preventDefault()
     const a = codeMap[e.code]; if (!a) return
     // In flight, game keys must never activate a focused page button (e.g. Space re-clicking Pause).
     if (enabled && (e.code === 'Space' || e.code === 'Enter' || e.code.startsWith('Arrow') || e.code === 'Tab' || (e.target && e.target.tagName === 'BUTTON'))) e.preventDefault()
@@ -23,6 +27,9 @@ const Input = (() => {
   })
   addEventListener('keyup', e => { const a = codeMap[e.code]; if (a) keys[a] = false })
   addEventListener('blur', () => { for (const k in keys) keys[k] = false })
+  // Mouse wheel / touch overscroll must not scroll the host page; real scroll areas still scroll.
+  addEventListener('wheel', e => { let el = e.target; while (el && el !== document.body) { if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return; if (el.scrollWidth > el.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return; el = el.parentElement } e.preventDefault() }, { passive: false })
+  addEventListener('contextmenu', e => { if (!typing(e.target)) e.preventDefault() })
 
   // Mouse: drag to look around; wheel to zoom the external camera.
   let drag = null
