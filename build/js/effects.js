@@ -217,7 +217,7 @@ const Effects = (() => {
   function splash(pos) { for (let i = 0; i < 80; i++) { tmpV.set(rand(-1, 1) * 8, rand(15, 45), rand(-1, 1) * 8); smoke.emit(pos, tmpV, rand(1.5, 3.5), 4, 6, C.water, C.waterEnd, .8, -9.8) } }
   function sparks(pos, vel, n = 10) { for (let i = 0; i < n; i++) { tmpV.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(30).addScaledVector(vel, .8); fire.emit(pos, tmpV, rand(.2, .6), .5, 0, C.spark, C.sparkEnd, 1, -9.8) } }
   function puff(pos, vel, kind, size = 1) {
-    if (kind === 'missile') smoke.emit(pos, vel, rand(2.5, 4.5), 1.4 * size, 3.5, [.85, .85, .86, .65], [.9, .9, .92, 0], .6, .3)
+    if (kind === 'missile') smoke.emit(pos, vel, rand(4, 7), 1.8 * size, 2.2, [.9, .9, .91, .42], [.92, .92, .94, 0], .6, .3)
     else if (kind === 'missileFire') fire.emit(pos, vel, .12, 1.6 * size, -4, [1, .8, .5, 1], [1, .4, .1, 0], 0, 0)
     else if (kind === 'damage') smoke.emit(pos, vel, rand(2, 4), 2 * size, 4, C.smokeDark, C.smokeDarkEnd, .4, 1)
     else if (kind === 'fire') fire.emit(pos, vel, rand(.3, .7), 2.2 * size, 1, C.fire, C.fireEnd, .3, 2)
@@ -293,8 +293,83 @@ const Effects = (() => {
     wrecks.at(-1).scorch = scorch
   }
 
+  // ---- Missile smoke trails ------------------------------------------------------------------
+  // A continuous camera-facing ribbon through points laid every few metres. Each point remembers
+  // when it was laid, so the smoke widens, rises a little and thins out with age.
+  const TRAIL_CAP = 1200, TRAIL_LIFE = 14
+  let trails = [], trailNow = 0, trailIndex = null
+  const trailMat = () => new T.ShaderMaterial({
+    transparent: true, depthWrite: false, side: T.DoubleSide, fog: true,
+    uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { now: { value: 0 }, life: { value: TRAIL_LIFE }, w0: { value: 1.8 }, grow: { value: 1.5 }, alpha: { value: .82 } }]),
+    vertexShader: `attribute vec3 tang; attribute float side, birth, dist; uniform float now, w0, grow, life;
+      varying float vSide, vAge, vDist;
+      #include <fog_pars_vertex>
+      void main(){
+        float age = max(0., now - birth);
+        vec3 p = position + vec3(0., .35 * age, 0.);
+        vec3 v = normalize(cameraPosition - p);
+        vec3 o = normalize(cross(tang, v) + vec3(1e-5));
+        float w = w0 + grow * age + .04 * age * age;
+        p += o * side * w * .5;
+        vSide = side; vAge = age / life; vDist = dist;
+        vec4 mvPosition = viewMatrix * vec4(p, 1.);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `uniform float alpha; varying float vSide, vAge, vDist;
+      #include <fog_pars_fragment>
+      float h(float x){ return fract(sin(x * 12.9898) * 43758.5453); }
+      float n1(float x){ float i = floor(x), f = fract(x); f = f * f * (3. - 2. * f); return mix(h(i), h(i + 1.), f); }
+      void main(){
+        float edge = 1. - vSide * vSide; edge = edge * (1.5 - .5 * edge);
+        float lumpy = .55 + .45 * n1(vDist * .045) * (.55 + .45 * n1(vDist * .17 + 7.));
+        float fade = (1. - smoothstep(.0, 1., vAge)) * smoothstep(0., .015, vAge);
+        float a = alpha * edge * lumpy * fade;
+        if (a < .004) discard;
+        float shade = .82 + .18 * (vSide * .5 + .5);
+        gl_FragColor = vec4(vec3(.93, .93, .94) * shade, a);
+        #include <fog_fragment>
+      }`
+  })
+  function trailStart(kind) {
+    if (!trailIndex) { const ix = new Uint32Array((TRAIL_CAP - 1) * 6); for (let i = 0; i < TRAIL_CAP - 1; i++) ix.set([i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2], i * 6); trailIndex = new T.BufferAttribute(ix, 1) }
+    const g = new T.BufferGeometry(), V = TRAIL_CAP * 2
+    const att = (n, k) => { const a = new T.BufferAttribute(new Float32Array(V * k), k).setUsage(T.DynamicDrawUsage); g.setAttribute(n, a); return a }
+    const t = { pos: att('position', 3), tang: att('tang', 3), side: att('side', 1), birth: att('birth', 1), dist: att('dist', 1), n: 0, last: null, len: 0, ended: false, endT: 0 }
+    for (let i = 0; i < V; i++) t.side.array[i] = i % 2 ? 1 : -1
+    t.side.needsUpdate = true
+    g.setIndex(trailIndex); g.setDrawRange(0, 0)
+    t.mesh = new T.Mesh(g, trailMat()); t.mesh.frustumCulled = false; t.mesh.renderOrder = 5
+    if (kind === 'rdr') { t.mesh.material.uniforms.w0.value = 2.1; t.mesh.material.uniforms.alpha.value = .75 }
+    scene.add(t.mesh); trails.push(t)
+    return t
+  }
+  function trailPush(t, p) {
+    if (t.ended || t.n >= TRAIL_CAP) return
+    if (t.last && t.last.distanceToSquared(p) < 36) return            // one point every 6 m
+    const i = t.n
+    if (t.last) {
+      const d = tmpV.copy(p).sub(t.last), l = d.length(); t.len += l; d.divideScalar(l || 1)
+      for (const k of [i * 2 - 2, i * 2 - 1, i * 2, i * 2 + 1]) if (k >= 0) t.tang.setXYZ(k, d.x, d.y, d.z)
+      t.last.copy(p)
+    } else t.last = p.clone()
+    for (const k of [i * 2, i * 2 + 1]) { t.pos.setXYZ(k, p.x, p.y, p.z); t.birth.setX(k, trailNow); t.dist.setX(k, t.len) }
+    t.n++
+    t.pos.needsUpdate = t.tang.needsUpdate = t.birth.needsUpdate = t.dist.needsUpdate = true
+    if (t.n > 1) t.mesh.geometry.setDrawRange(0, (t.n - 1) * 6)
+  }
+  function trailEnd(t) { if (t && !t.ended) { t.ended = true; t.endT = trailNow } }
+  function trailsUpdate(dt) {
+    trailNow += dt
+    for (let i = trails.length - 1; i >= 0; i--) {
+      const t = trails[i]; t.mesh.material.uniforms.now.value = trailNow
+      if (t.ended && trailNow - t.endT > TRAIL_LIFE) { scene.remove(t.mesh); t.mesh.geometry.dispose(); t.mesh.material.dispose(); trails.splice(i, 1) }
+    }
+  }
+  function trailsClear() { for (const t of trails) { scene.remove(t.mesh); t.mesh.geometry.dispose(); t.mesh.material.dispose() } trails = [] }
+
   function update(dt, camPos, hitTest) {
-    smoke.update(dt); fire.update(dt)
+    smoke.update(dt); fire.update(dt); trailsUpdate(dt)
     for (let i = pending.length - 1; i >= 0; i--) { const p = pending[i]; p.t -= dt; p.pos.addScaledVector(p.vel, dt); if (p.t <= 0) { pending.splice(i, 1); explosion(p.pos, p.vel, p.k, false, false); Sound.fx.explosion(p.pos.distanceTo(camPos), p.k) } }
     for (let i = shocks.length - 1; i >= 0; i--) { const s = shocks[i]; s.t += dt; s.m.scale.setScalar((2 + s.t * 220) * s.k); s.m.material.opacity = .55 * max(0, 1 - s.t / .22); if (s.t > .22) { scene.remove(s.m); s.m.material.dispose(); shocks.splice(i, 1) } }
     for (let i = frags.length - 1; i >= 0; i--) {
@@ -344,7 +419,7 @@ const Effects = (() => {
   }
 
   function clear() {
-    smoke && smoke.clear(); fire && fire.clear()
+    smoke && smoke.clear(); fire && fire.clear(); trailsClear()
     if (tracers) tracers.userData.list.length = 0
     for (const d of debris) { scene.remove(d.obj); disposeTree(d.obj) }
     for (const f of frags) scene.remove(f.m)
@@ -355,5 +430,5 @@ const Effects = (() => {
   }
 
   const _qf = new Q4()
-  return { flareVisual, flareRemove, set onBlast(f) { onBlast = f }, fragments, init, resize, update, explosion, splash, sparks, puff, tracer, breakUp, wreck, attachFlames, updateFlames, clear, get tracerList() { return tracers.userData.list } }
+  return { trailStart, trailPush, trailEnd, flareVisual, flareRemove, set onBlast(f) { onBlast = f }, fragments, init, resize, update, explosion, splash, sparks, puff, tracer, breakUp, wreck, attachFlames, updateFlames, clear, get tracerList() { return tracers.userData.list } }
 })()

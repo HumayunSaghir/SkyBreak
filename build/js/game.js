@@ -2,7 +2,7 @@
 'use strict'
 const MODES = [
   { id: 'free', name: 'Free flight', desc: 'Take off from the base, fly anywhere and land back on the runway.' },
-  { id: 'combat', name: 'Combat', desc: 'Scramble from the runway. Waves of enemy fighters will try to shoot you down. Land to rearm.' },
+  { id: 'combat', name: 'Combat', desc: 'Scramble and fight stage after stage: 1 bandit, then 2, then 3… Any of the 20 jets may come at you. You are rearmed in the air between stages.' },
   { id: 'landing', name: 'Landing', desc: 'Start on a 10 km final approach. Follow the ILS and PAPI lights and touch down gently.' },
   { id: 'school', name: 'Flight school', desc: 'Step-by-step lesson: take-off, climb, turn, afterburner, approach and landing.' }
 ]
@@ -177,7 +177,7 @@ const Game = (() => {
     a.onHitSound = () => { Sound.fx.hit(); HUD.message('HIT', '#ff4a3a', 1) }
     S = {
       opts, mode: opts.mode, player: a, model, enemies: [], view: 'chase', weapon: 'gun', locked: null,
-      wave: 0, waveTimer: 20, kills: 0, time: 0, airTime: 0, xp: 0, landings: 0, bestLanding: null, rearm: 0,
+      stage: 0, stageState: 'takeoff', stageTimer: 0, stagesCleared: 0, queue: [], spawned: 0, kills: 0, time: 0, airTime: 0, xp: 0, landings: 0, bestLanding: null, rearm: 0,
       cam: { q: new Q4(), pos: new V3(), flyby: null, prev: new V3(), vel: new V3(), shake: 0 },
       endT: 0, ended: false, result: null, tutorial: opts.mode === 'school' ? 0 : -1, elev, touchdownT: 0, stoppedT: 0
     }
@@ -220,34 +220,70 @@ const Game = (() => {
     S = null
   }
 
-  // ---- Combat ----
-  function spawnWave() {
-    S.wave++
-    const n = min(4, 1 + floor((S.wave - 1) / 2)), p = S.player
-    const pool = AIRCRAFT.filter(x => x.id !== p.spec.id)
-    for (const x of pool) if (!Models.ready(x.id)) Models.ensure(x.id)   // background preload for later waves
-    for (let i = 0; i < n; i++) {
-      const spec = pool[floor(Math.random() * pool.length)]
-      const brg = rand(0, TAU), dist = rand(14000, 20000)
-      const pos = new V3(p.pos.x + sin(brg) * dist, 0, p.pos.z + cos(brg) * dist)
-      pos.y = max(World.surfaceAt(pos.x, pos.z) + 1500, rand(2500, 5500))
-      const a = new Aircraft(spec, { ai: true }); a.gunDef = Weapons.gunFor(spec)
-      const heading = atan2(-(p.pos.x - pos.x), -(p.pos.z - pos.z))
-      a.reset(pos, heading, 240, false); a.gearDown = false; a.gear = 0; a.flaps = 0; a.rpm = .95; a.throttle = 1
-      const model = Models.build(spec, { number: String(10 + i) }); scene.add(model); a.model = model; Effects.attachFlames(model)
-      const pilot = new AIPilot(a, S.opts.difficulty); pilot.target = p
-      S.enemies.push({ id: 'e' + S.wave + '_' + i, a, model, pilot, gone: 0 })
-    }
-    HUD.message(`WAVE ${S.wave}: ${n} bandit${n > 1 ? 's' : ''} inbound`, '#ffc24a', 5)
+  // ---- Combat: endless stages ----
+  // Stage n sends n bandits (at most 6 airborne at once; the rest join as others fall). Between stages
+  // the player keeps flying: weapons, countermeasures and fuel are replenished in the air, the next
+  // stage is announced, and its jets appear far ahead and close in.
+  const MAX_AIRBORNE = 6
+  function stageLoadout(a, n) {
+    const sp = a.spec, rdr = sp.rdr > 0 ? max(sp.rdr, n + 2) : 0
+    Object.assign(a.stores, { ir: max(sp.ir, 2 * n + 2 + (rdr ? 0 : n)), rdr, gun: sp.gun, flares: 60, chaff: 60 })
+    a.fuel = max(a.fuel, a.spec.fuel * .85)
+    for (const s of S.model.userData.parts.stores) s.visible = !s.userData.lost
+  }
+  function beginStage(n) {
+    S.stage = n; S.stageState = 'announce'; S.stageTimer = n === 1 ? 3 : 7
+    // Any of the twenty jets, as varied as possible within a stage.
+    const bag = AIRCRAFT.slice().sort(() => Math.random() - .5)
+    S.queue = Array.from({ length: n }, (_, i) => bag[i % bag.length])
+    for (const sp of S.queue) Models.ensure(sp.id)
+    if (n > 1) { stageLoadout(S.player, n); HUD.message('Rearmed and refuelled', '#59ff8a', 4) }
+    else stageLoadout(S.player, n)
+    HUD.message(`STAGE ${n} — ${n} bandit${n > 1 ? 's' : ''} inbound`, '#ffc24a', 6)
     Sound.fx.beep(700, .2)
   }
-
+  function spawnEnemy(spec) {
+    const p = S.player, i = S.spawned++
+    // Ahead of the player (within 50° of the nose), 9-13 km out, near the player's altitude, heading in.
+    const hdg = atan2(-p.vel.x, -p.vel.z) || 0, brg = hdg + rand(-50, 50) * DEG, dist = rand(9000, 13000)
+    let x = p.pos.x - sin(brg) * dist, z = p.pos.z - cos(brg) * dist
+    // Keep the fight inside the theatre.
+    const rr = hypot(x, z); if (rr > 30000) { x *= 30000 / rr; z *= 30000 / rr }
+    const pos = new V3(x, 0, z)
+    pos.y = max(World.surfaceAt(x, z) + 1500, clamp(p.pos.y + rand(-800, 800), 2000, 7000))
+    const a = new Aircraft(spec, { ai: true }); a.gunDef = Weapons.gunFor(spec)
+    const heading = atan2(-(p.pos.x - pos.x), -(p.pos.z - pos.z))
+    a.reset(pos, heading, 240, false); a.gearDown = false; a.gear = 0; a.flaps = 0; a.rpm = .95; a.throttle = 1
+    const model = Models.build(spec, { number: String(10 + i % 80) }); scene.add(model); a.model = model; Effects.attachFlames(model)
+    const pilot = new AIPilot(a, S.opts.difficulty); pilot.target = p
+    S.enemies.push({ id: 'e' + S.stage + '_' + i, a, model, pilot, gone: 0 })
+  }
   function combatUpdate(dt) {
-    const alive = S.enemies.filter(e => !e.a.crashed)
-    if (!alive.length && !S.player.crashed) {
-      if (S.player.onGround && S.wave === 0) { S.waveTimer = max(S.waveTimer, 6) }
-      S.waveTimer -= dt
-      if (S.waveTimer <= 0 && (!S.player.onGround || S.time > 90)) { spawnWave(); S.waveTimer = 25 }
+    const p = S.player
+    if (p.crashed) return
+    const alive = S.enemies.filter(e => !e.a.crashed).length
+    if (S.stageState === 'takeoff') {
+      if ((!p.onGround && S.airTime > 4) || S.time > 90) beginStage(1)
+    } else if (S.stageState === 'announce') {
+      S.stageTimer -= dt
+      // Wait for the models to finish loading (up to 10 s extra) so bandits arrive fully detailed.
+      if (S.stageTimer <= 0 && (S.queue.every(sp => Models.ready(sp.id)) || S.stageTimer < -10)) {
+        S.stageState = 'fight'
+        HUD.message('Bandits ahead — engage!', '#ffc24a', 4); Sound.fx.beep(900, .15)
+      }
+    } else if (S.stageState === 'fight') {
+      while (S.queue.length && alive + (S.spawnedNow || 0) < MAX_AIRBORNE) { spawnEnemy(S.queue.shift()); S.spawnedNow = (S.spawnedNow || 0) + 1 }
+      S.spawnedNow = 0
+      if (!S.queue.length && !S.enemies.some(e => !e.a.crashed)) {
+        S.stageState = 'cleared'; S.stageTimer = 4; S.stagesCleared = S.stage
+        HUD.message(`STAGE ${S.stage} CLEARED`, '#59ff8a', 4); Sound.fx.beep(1100, .25)
+        S.xp += 80 * S.stage
+        if (S.stage > (save.bestStage || 0)) { save.bestStage = S.stage; store() }
+        if (S.stage % 2 === 0) Portal.happy()
+      }
+    } else if (S.stageState === 'cleared') {
+      S.stageTimer -= dt
+      if (S.stageTimer <= 0) beginStage(S.stage + 1)
     }
   }
 
@@ -259,9 +295,8 @@ const Game = (() => {
     if (S.locked === a) S.locked = null
     if (a.killedBy === S.player) {
       S.kills++; S.xp += [100, 150, 220][S.opts.difficulty]
-      HUD.message('SPLASH ONE — ' + a.spec.name, '#ffc24a', 4)
-      if (S.kills % 3 === 0) Portal.happy()
-      if (!S.enemies.some(x => !x.a.crashed)) { HUD.message('Wave cleared. Land at base to rearm, or wait for the next wave.', '#59ff8a', 6); S.waveTimer = 30 }
+      const left = S.enemies.filter(x => !x.a.crashed).length + (S.queue ? S.queue.length : 0)
+      HUD.message('SPLASH ONE — ' + a.spec.name + (left ? ` · ${left} left` : ''), '#ffc24a', 4)
     }
   }
 
@@ -305,13 +340,21 @@ const Game = (() => {
       const tgt = seekerTarget()
       // Without a tone the missile still launches and flies unguided along the boresight.
       const tone = tgt && Weapons.irSeeker(a, tgt) >= 2
-      Weapons.fireMissile(a, 'ir', tone ? tgt : null); HUD.message(tone ? 'FOX 2' : 'FOX 2 — no tone', tone ? '#59ff8a' : '#ffc24a', 1.5)
+      // No tone yet: a target inside the missile's own 70° gimbal and within reach is still taken.
+      const alt = tone ? tgt : launchTarget(a, MISSILE.ir.range * 1.2, MISSILE.ir.minRange * .5)
+      Weapons.fireMissile(a, 'ir', alt); HUD.message(alt ? 'FOX 2' : 'FOX 2 — no target', alt ? '#59ff8a' : '#ffc24a', 1.5)
     } else {
-      const lock = t && Weapons.canRadarLock(a, t)
-      if (lock && t.pos.distanceTo(a.pos) < MISSILE.rdr.minRange) { HUD.message('TOO CLOSE', '#ffc24a', 1.2); return }
-      Weapons.fireMissile(a, 'rdr', lock ? t : null); HUD.message(lock ? 'FOX 3' : 'FOX 3 — no lock (T to lock)', lock ? '#59ff8a' : '#ffc24a', 1.5)
+      const tg = t && Weapons.canRadarLock(a, t) ? t : launchTarget(a, MISSILE.rdr.range, MISSILE.rdr.minRange * .5)
+      if (tg && tg.pos.distanceTo(a.pos) < MISSILE.rdr.minRange * .5) { HUD.message('TOO CLOSE — use IR or gun', '#ffc24a', 1.2); return }
+      Weapons.fireMissile(a, 'rdr', tg); HUD.message(tg ? 'FOX 3' : 'FOX 3 — no target', tg ? '#59ff8a' : '#ffc24a', 1.5)
     }
     Sound.fx.missile()
+  }
+  // Best enemy for a launch without a lock/tone: the locked one if suitable, else the one nearest the nose.
+  function launchTarget(a, range, minR) {
+    const fwd = a.axis(FWD, new V3()); let best = null, bs = -1
+    for (const e of S.enemies) { const t = e.a; if (t.crashed) continue; const r = _v1.copy(t.pos).sub(a.pos), d = r.length(); if (d > range || d < minR) continue; const c = r.divideScalar(d).dot(fwd); if (c < cos(70 * DEG)) continue; const sc = c + (t === S.locked ? 1 : 0); if (sc > bs) { bs = sc; best = t } }
+    return best
   }
   function seekerTarget() {
     const a = S.player
@@ -510,7 +553,7 @@ const Game = (() => {
     S.gunFiring = gunOn
     // Sensors.
     if (S.locked && (S.locked.crashed || S.locked.pos.distanceTo(a.pos) > 70000)) S.locked = null
-    if (S.opts.assisted && !S.locked && S.enemies.some(e => !e.a.crashed)) lockTarget(false)
+    if (!S.locked && S.enemies.some(e => !e.a.crashed)) lockTarget(false)
     const st = S.weapon === 'ir' ? seekerTarget() : null
     S.seekerTarget = st; S.seekerState = st ? Weapons.irSeeker(a, st) : 0
     const all = [a, ...S.enemies.map(e => e.a)]
@@ -596,7 +639,7 @@ const Game = (() => {
     save.xp += S.xp; save.kills += S.kills; save.best = max(save.best, S.kills); store()
     const unlocked = AIRCRAFT.filter(x => UNLOCK_XP[x.id] > before && UNLOCK_XP[x.id] <= save.xp)
     state = 'over'
-    UI.results({ reason: S.reason, success: S.success, air, kills: S.kills, landings: S.landings, xp: S.xp, wave: S.wave, best: S.bestLanding, gPeak: a.gPeak, unlocked, mode: S.mode })
+    UI.results({ reason: S.reason, success: S.success, air, kills: S.kills, landings: S.landings, xp: S.xp, wave: S.stagesCleared, best: S.bestLanding, gPeak: a.gPeak, unlocked, mode: S.mode })
   }
 
   // ---- Pause ----
@@ -671,7 +714,7 @@ const Game = (() => {
     if (w === 'gun' && S.locked) weapon.status = 'RNG ' + fmt.dist(S.locked.pos.distanceTo(a.pos))
     return {
       player: a, camera, view: S.view, weapon, locked: S.locked, contacts: S.enemies.map(e => e.a), threats: Weapons.threatsTo(a),
-      warn: warnings(a), ils: computeILS(a), radarRange: w === 'rdr' ? 40000 : 20000, fps: save.fps ? fps : 0
+      warn: warnings(a), ils: computeILS(a), banner: S.mode === 'combat' && S.stage > 0 ? { title: 'STAGE ' + S.stage, sub: S.stageState === 'fight' ? (S.enemies.filter(e => !e.a.crashed).length + S.queue.length) + ' bandits left' : S.stageState === 'announce' ? 'bandits inbound' : 'stage cleared' } : null, radarRange: w === 'rdr' ? 40000 : 20000, fps: save.fps ? fps : 0
     }
   }
 

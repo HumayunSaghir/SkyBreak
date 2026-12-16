@@ -388,6 +388,7 @@ const HUD = (() => {
       my += 28
     }
     g.globalAlpha = 1
+    if (s.banner) { const y = mob ? 54 : 30; text(s.banner.title, W / 2, y, mob ? 15 : 17, 'center', '#ffc24a'); text(s.banner.sub, W / 2, y + 17, 12, 'center', WHITE) }
     drawRadar(s, a)
     if (s.fps) text(round(s.fps) + ' FPS', mob ? W / 2 : 14, mob ? H - 8 : 20, 12, mob ? 'center' : 'left', CYAN)
     drawVignette(a)

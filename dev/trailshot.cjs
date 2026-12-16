@@ -1,0 +1,22 @@
+const { chromium } = require('playwright'), path = require('path'), { pathToFileURL } = require('url')
+;(async () => {
+  const b = await chromium.launch({ channel: 'chrome', headless: false, args: ['--use-angle=d3d11'] })
+  const p = await b.newPage({ viewport: { width: 1280, height: 720 } }); const errs = []; p.on('pageerror', e => errs.push(e.message))
+  await p.addInitScript(() => localStorage.setItem('skybreak2', JSON.stringify({ quality: 2, tutorialDone: true })))
+  await p.goto(pathToFileURL(path.join(__dirname, '..', 'build', 'index.html')).href)
+  await p.waitForFunction(() => !document.querySelector('#menu').hidden, null, { timeout: 30000 })
+  await p.evaluate(() => Game.start({ aircraft: 'f16c', mode: 'free', map: 0, time: 1, weather: 0, assisted: true, difficulty: 1 }))
+  await p.waitForFunction(() => Game.session && !document.querySelector('#cover').classList.contains('on'), null, { timeout: 60000 })
+  await p.evaluate(() => { const S = Game.session, a = S.player; a.reset(new THREE.Vector3(0, 2500, 0), 0, 250, false); a.gearDown = false; a.gear = 0; Input.state.throttle = .9
+    for (let i = 0; i < 30; i++) Game._step(1 / 60)
+    S.weapon = 'ir'; Input.press('fire'); Game._step(1 / 60); setTimeout(() => { S.weapon = 'rdr'; Input.press('fire') }, 700)
+    // a gentle turn so the trail is seen from the side
+    const R = Game.renderer, orig = R.render.bind(R), cam = new THREE.PerspectiveCamera(50, 16 / 9, .5, 60000)
+    cam.position.set(160, 2530, -700); cam.lookAt(0, 2480, -1000)
+    R.render = (sc, c) => orig(sc, c === Game._camera ? cam : c); document.querySelector('#hudCanvas').style.display = 'none' })
+  await p.waitForTimeout(4500)
+  await p.screenshot({ path: path.join(__dirname, 'trail1.jpg'), quality: 88 })
+  await p.waitForTimeout(5000)
+  await p.screenshot({ path: path.join(__dirname, 'trail2.jpg'), quality: 88 })
+  console.log(errs.join('\n') || 'no errors'); await b.close()
+})()

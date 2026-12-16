@@ -81,7 +81,9 @@ const Weapons = (() => {
     const mesh = missileMesh(kind); scene.add(mesh)
     const m = {
       id: idSeq++, kind, def, owner: a, target, mesh, pos: start, vel: a.vel.clone().addScaledVector(down, 6),
-      t: 0, speed: a.vel.length(), dir: fwd.clone(), active: kind === 'ir', dead: false, lost: false
+      t: 0, speed: a.vel.length(), dir: fwd.clone(), dead: false, lost: false,
+      // Player shots: modern wide-gimbal seekers, radar missiles fire-and-forget (own seeker from launch).
+      player: !a.ai, active: kind === 'ir' || !a.ai
     }
     missiles.push(m)
     if (target) target.incoming = true
@@ -101,11 +103,11 @@ const Weapons = (() => {
       const d = m.pos.distanceTo(a.pos)
       if (m.kind === 'ir' && d < 5000) {
         const modern = ['f22', 'f35', 'su57', 'j20', 'j35', 'typhoon', 'rafale', 'gripen', 'f16c', 'fa18e'].includes(m.owner.spec.id)
-        if (Math.random() < (modern ? .22 : .42) * (a.ab > .1 ? .5 : 1)) { m.target = { decoy: decoys.at(-2) } }
+        if (Math.random() < (modern ? .22 : .42) * (a.ab > .1 ? .5 : 1) * (m.player ? .3 : 1)) { m.target = { decoy: decoys.at(-2) } }
       }
       if (m.kind === 'rdr' && d < 9000) {
         const los = _v1.copy(a.pos).sub(m.pos).normalize(), radial = abs(a.vel.dot(los))
-        if (Math.random() < (radial < 60 ? .55 : .12)) m.lost = true
+        if (Math.random() < (radial < 60 ? .55 : .12) * (m.player ? .25 : 1)) m.lost = true
       }
     }
     return true
@@ -169,66 +171,83 @@ const Weapons = (() => {
       d.vel.y -= G0 * dt * .6; d.vel.multiplyScalar(1 - 1.2 * dt); d.pos.addScaledVector(d.vel, dt)
       if (d.t > 6) decoys.splice(i, 1)
     }
-    // Missiles.
+    // Missiles: guidance and flight integrated at up to 240 Hz (at ~1000 m/s a frame is 17 m,
+    // coarser than the fuze radius), smoke once per frame.
+    const sub = clamp(ceil(dt * 240), 1, 12), h = dt / sub
     for (const m of missiles) {
       if (m.dead) continue
-      m.t += dt
-      const def = m.def, atm = atmosphere(m.pos.y)
-      const motor = m.t < def.motor
-      // Target point.
-      let tp = null, tv = null
-      if (m.target && m.target.decoy) { tp = m.target.decoy.pos; tv = m.target.decoy.vel; if (!decoys.includes(m.target.decoy)) m.lost = true }
-      else if (m.target && !m.target.crashed) {
-        tp = m.target.pos; tv = m.target.vel
-        if (m.kind === 'rdr' && !m.active) {
-          if (m.pos.distanceTo(tp) < 12000) m.active = true
-          else if (!canRadarLock(m.owner, m.target) || m.owner.crashed) m.lost = true
-        }
-      }
-      const speed = m.vel.length() || 1
-      const dir = m.vel.clone().divideScalar(speed)
-      let acmd = new V3()
-      if (tp && !m.lost) {
-        const r = tp.clone().sub(m.pos), dist = r.length()
-        const seen = r.clone().divideScalar(dist).dot(dir) > cos(def.seeker)
-        if (!seen && m.t > .6) m.lost = true
-        else {
-          const vr = tv.clone().sub(m.vel)
-          const omega = new V3().crossVectors(r, vr).divideScalar(dist * dist)
-          const closing = -vr.dot(r) / dist
-          // Proportional navigation: a = N · Vc · (Ω × LOS).
-          acmd = new V3().crossVectors(omega, r.clone().divideScalar(dist)).multiplyScalar(4 * max(closing, 200))
-          acmd.addScaledVector(dir, -acmd.dot(dir))
-          acmd.y += G0 * .8
-          // Proximity fuze: closest approach this frame.
-          const rel = vr.clone().multiplyScalar(dt), tc = clamp(-r.dot(rel) / max(1e-6, rel.lengthSq()), 0, 1)
-          const miss = r.clone().addScaledVector(rel, tc).length()
-          if (miss < def.fuze && m.target && !m.target.decoy) { detonate(m, miss, camPos, onEvent); continue }
-          if (m.target && m.target.decoy && dist < 15) { detonate(m, 99, camPos, onEvent); continue }
-        }
-      }
-      // Turning capability falls with dynamic pressure.
-      const qf = clamp(.5 * atm.density * speed * speed / 60000, .08, 1)
-      const amax = def.maxG * G0 * qf
-      if (acmd.length() > amax) acmd.setLength(amax)
-      // Speed: motor thrust, drag and energy lost by pulling g.
-      const lat = acmd.length()
-      const accel = (motor ? def.accel : 0) - def.drag * atm.sigma * speed * speed - lat * .045 - G0 * dir.y
-      const newSpeed = max(50, speed + accel * dt)
-      m.vel.addScaledVector(acmd, dt); m.vel.y -= (m.lost || !tp) ? G0 * dt * .9 : 0
-      m.vel.setLength(newSpeed)
-      m.pos.addScaledVector(m.vel, dt)
+      const p0 = m.pos.clone()
+      for (let s = 0; s < sub && !m.dead; s++) stepMissile(m, h, camPos, onEvent)
+      if (m.dead) { if (m.trail) Effects.trailEnd(m.trail); continue }
       m.mesh.position.copy(m.pos)
       m.mesh.quaternion.setFromUnitVectors(_v1.set(0, 0, -1), m.vel.clone().normalize())
+      const motor = m.t < m.def.motor
       m.mesh.userData.flame.visible = motor
-      if (motor) { Effects.puff(m.pos.clone().addScaledVector(m.vel, -dt * .5), _v1.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)), 'missile', 1); Effects.puff(m.pos, _v1.copy(m.vel).multiplyScalar(.6), 'missileFire', .8) }
-      const g = World.surfaceAt(m.pos.x, m.pos.z)
-      if (m.pos.y < g) { Effects.explosion(m.pos.setY(g + 1), _v1.set(0, 0, 0), .7, true); Sound.fx.explosion(m.pos.distanceTo(camPos), .7); kill(m) }
-      else if (m.t > def.life || (newSpeed < 180 && !motor)) { Effects.explosion(m.pos, m.vel, .4); kill(m) }
+      if (motor) {
+        if (!m.trail) m.trail = Effects.trailStart(m.kind)
+        Effects.trailPush(m.trail, m.pos)
+        // A few billowing puffs along the frame's path give the trail body; the ribbon gives continuity.
+        if (Math.random() < .5) Effects.puff(p0.lerp(m.pos, Math.random()), _v1.set(rand(-1.5, 1.5), rand(-1, 1.5), rand(-1.5, 1.5)), 'missile', 1)
+        Effects.puff(m.pos, _v1.copy(m.vel).multiplyScalar(.6), 'missileFire', .8)
+      } else if (m.trail) { Effects.trailEnd(m.trail); m.trail = null }
     }
     for (let i = missiles.length - 1; i >= 0; i--) if (missiles[i].dead) missiles.splice(i, 1)
     // Flag aircraft that have a guided missile inbound.
     for (const a of aircraft) a.incoming = missiles.some(m => !m.dead && !m.lost && m.target === a)
+  }
+
+  function stepMissile(m, dt, camPos, onEvent) {
+    m.t += dt
+    const def = m.def, atm = atmosphere(m.pos.y)
+    const motor = m.t < def.motor
+    // Target point.
+    let tp = null, tv = null
+    if (m.target && m.target.decoy) { tp = m.target.decoy.pos; tv = m.target.decoy.vel; if (!decoys.includes(m.target.decoy)) m.lost = true }
+    else if (m.target && !m.target.crashed) {
+      tp = m.target.pos; tv = m.target.vel
+      if (m.kind === 'rdr' && !m.active) {
+        if (m.pos.distanceTo(tp) < 12000) m.active = true
+        else if (!canRadarLock(m.owner, m.target) || m.owner.crashed) m.lost = true
+      }
+    }
+    const speed = m.vel.length() || 1
+    const dir = m.vel.clone().divideScalar(speed)
+    let acmd = new V3()
+    if (tp && !m.lost) {
+      const r = tp.clone().sub(m.pos), dist = r.length()
+      const seen = r.clone().divideScalar(dist).dot(dir) > cos(m.player ? 75 * DEG : def.seeker)
+      if (!seen && m.t > .6) m.lost = true
+      else {
+        const vr = tv.clone().sub(m.vel)
+        const omega = new V3().crossVectors(r, vr).divideScalar(dist * dist)
+        const closing = -vr.dot(r) / dist
+        // Augmented proportional navigation: a = N·Vc·(Ω × LOS) + N/2 · target manoeuvre.
+        acmd = new V3().crossVectors(omega, r.clone().divideScalar(dist)).multiplyScalar(4 * max(closing, 200))
+        if (m.tvPrev) { const at = tv.clone().sub(m.tvPrev).divideScalar(dt); if (at.length() < 150) acmd.addScaledVector(at, 2) }
+        m.tvPrev = (m.tvPrev || new V3()).copy(tv)
+        acmd.addScaledVector(dir, -acmd.dot(dir))
+        acmd.y += G0 * .8
+        // Proximity fuze: closest approach during this step.
+        const rel = vr.clone().multiplyScalar(dt), tc = clamp(-r.dot(rel) / max(1e-6, rel.lengthSq()), 0, 1)
+        const miss = r.clone().addScaledVector(rel, tc).length()
+        if (miss < def.fuze && m.target && !m.target.decoy) { detonate(m, miss, camPos, onEvent); return }
+        if (m.target && m.target.decoy && dist < 15) { detonate(m, 99, camPos, onEvent); return }
+      }
+    }
+    // Turning capability falls with dynamic pressure.
+    const qf = clamp(.5 * atm.density * speed * speed / 60000, .08, 1)
+    const amax = def.maxG * G0 * qf
+    if (acmd.length() > amax) acmd.setLength(amax)
+    // Speed: motor thrust, drag and energy lost by pulling g.
+    const lat = acmd.length()
+    const accel = (motor ? def.accel : 0) - def.drag * atm.sigma * speed * speed - lat * .045 - G0 * dir.y
+    const newSpeed = max(50, speed + accel * dt)
+    m.vel.addScaledVector(acmd, dt); m.vel.y -= (m.lost || !tp) ? G0 * dt * .9 : 0
+    m.vel.setLength(newSpeed)
+    m.pos.addScaledVector(m.vel, dt)
+    const g = World.surfaceAt(m.pos.x, m.pos.z)
+    if (m.pos.y < g) { Effects.explosion(m.pos.setY(g + 1), _v1.set(0, 0, 0), .7, true); Sound.fx.explosion(m.pos.distanceTo(camPos), .7); kill(m) }
+    else if (m.t > def.life || (newSpeed < 180 && !motor)) { Effects.explosion(m.pos, m.vel, .4); kill(m) }
   }
 
   function detonate(m, miss, camPos, onEvent) {
@@ -237,13 +256,14 @@ const Weapons = (() => {
     if (t && !t.decoy && miss < 25) Effects.fragments(t.pos, t.vel, 6, 40, .5)
     Sound.fx.explosion(m.pos.distanceTo(camPos), .9)
     if (t && !t.decoy) {
-      const dmg = miss < 4 ? 140 : lerp(110, 35, (miss - 4) / (m.def.fuze - 4)) * (Math.random() < m.def.pk ? 1 : .5)
+      // The player's warheads are lethal inside the fuze radius; incoming ones may leave you limping home.
+      const dmg = m.player ? 160 : miss < 4 ? 140 : lerp(110, 35, (miss - 4) / (m.def.fuze - 4)) * (Math.random() < m.def.pk ? 1 : .5)
       damage(t, dmg, m.owner, 'hull')
       if (onEvent) onEvent({ type: 'missileHit', missile: m, target: t, dmg })
     }
     kill(m)
   }
-  function kill(m) { m.dead = true; scene.remove(m.mesh); m.mesh.children.forEach(c => c.geometry.dispose()) }
+  function kill(m) { if (m.trail) { Effects.trailEnd(m.trail); m.trail = null } m.dead = true; scene.remove(m.mesh); m.mesh.children.forEach(c => c.geometry.dispose()) }
 
   function threatsTo(a) { return missiles.filter(m => !m.dead && !m.lost && m.target === a) }
   function init(sc) { scene = sc }

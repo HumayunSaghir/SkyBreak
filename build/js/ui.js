@@ -249,7 +249,7 @@ const UI = (() => {
     const unl = r.unlocked.length ? `<p style="color:#ffc24a"><b>Unlocked:</b> ${r.unlocked.map(a => a.name).join(', ')}</p>` : ''
     open(`<h2>${title}</h2><p style="color:#c7d3df">${r.reason}</p>
       <div class="result"><span>Flight time</span><b>${floor(r.air / 60)}:${String(r.air % 60).padStart(2, '0')}</b>
-      ${r.mode === 'combat' ? `<span>Kills</span><b>${r.kills}</b><span>Waves</span><b>${r.wave}</b>` : ''}
+      ${r.mode === 'combat' ? `<span>Kills</span><b>${r.kills}</b><span>Stages cleared</span><b>${r.wave}</b>` : ''}
       <span>Landings</span><b>${r.landings}</b><span>Softest touchdown</span><b>${best}</b>
       <span>Peak G</span><b>${r.gPeak.toFixed(1)} G</b><span>XP earned</span><b>+${r.xp}</b></div>${unl}
       <div class="actions"><button id="rMenu">Hangar</button><button class="primary" id="rAgain">Fly again</button></div>`, () => {
