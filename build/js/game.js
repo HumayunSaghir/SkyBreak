@@ -740,6 +740,15 @@ const Game = (() => {
     state = 'flying'; Sound.resume(); Portal.gameplay(true); Input.enabled = true; Input.clearPressed(); last = performance.now()
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur()
   }
+  // Phones and tablets are landscape-only: portrait shows a rotate prompt and pauses a flight.
+  function checkOrientation() {
+    const portrait = Input.touch && innerHeight > innerWidth * 1.05, el = $('#rotate')
+    if (!el) return
+    el.hidden = !portrait
+    if (portrait && state === 'flying') pause()
+    if (!portrait && document.fullscreenElement && screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => { })
+  }
+  addEventListener('resize', checkOrientation); addEventListener('orientationchange', () => setTimeout(checkOrientation, 200))
   // Switching tabs: freeze silently while hidden and carry on when the player returns.
   let autoPaused = false
   document.addEventListener('visibilitychange', () => {
@@ -809,5 +818,5 @@ const Game = (() => {
   }
 
   function boot() { resize(); requestAnimationFrame(frame) }
-  return { _orbit: (y, p) => { orbit.yaw = y; orbit.pitch = p; orbit.auto = false }, _ils: () => S && computeILS(S.player), _step: dt => { if (S) { step(dt); updateCamera(dt) } }, start, toMenu, pause, resume, boot, showPreview, resize, renderer, get state() { return state }, get session() { return S }, get _camera() { return camera }, get _menuScene() { return menuScene }, get _preview() { return preview && preview.userData.spec.id }, get _previewId() { return previewId }, end }
+  return { _orbit: (y, p) => { orbit.yaw = y; orbit.pitch = p; orbit.auto = false }, _ils: () => S && computeILS(S.player), _step: dt => { if (S) { step(dt); updateCamera(dt) } }, start, toMenu, pause, resume, boot, checkOrientation, showPreview, resize, renderer, get state() { return state }, get session() { return S }, get _camera() { return camera }, get _menuScene() { return menuScene }, get _preview() { return preview && preview.userData.spec.id }, get _previewId() { return previewId }, end }
 })()

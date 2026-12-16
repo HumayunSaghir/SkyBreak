@@ -301,7 +301,7 @@ const UI = (() => {
     await Portal.init()
     bar.style.width = '50%'; txt.textContent = 'Preparing hangar…'
     await new Promise(r => setTimeout(r, 30))
-    Input.setupTouch(); HUD.init(); Game.boot()
+    Input.setupTouch(); HUD.init(); Game.boot(); Game.checkOrientation()
     $('#prevAc').onclick = () => step(-1); $('#nextAc').onclick = () => step(1)
     $('#fleetList').addEventListener('wheel', e => { if (abs(e.deltaY) > abs(e.deltaX)) { e.preventDefault(); const el = e.currentTarget; el.style.scrollBehavior = 'auto'; el.scrollLeft += e.deltaY; el.style.scrollBehavior = '' } }, { passive: false })
     $('#fly').onclick = fly

@@ -77,7 +77,7 @@ Earn coins for kills, stages, landings and flight time, and unlock new jets in t
 
 **Category / tags:** Flight, Airplane, Simulator, Shooting, War, 3D, Jet, Military
 
-**Orientation:** Landscape. Works on desktop, tablet and mobile, with touch controls.
+**Orientation:** Landscape only. Works on desktop, tablet and mobile with touch controls; phones and tablets held upright show a "turn your device sideways" screen (and a flight pauses). On CrazyGames set the orientation to **Landscape** in the submission form. Poki recommends portrait support but does not require it; a flight sim is played in landscape.
 
 ---
 
@@ -103,6 +103,7 @@ Earn coins for kills, stages, landings and flight time, and unlock new jets in t
 | No external links, logins, chat, other ad networks or external requests besides the SDK | Done |
 | Works in incognito / blocked storage | Done (storage calls are wrapped) |
 | Clean build, no debug tools | Done. Dev unlock-all only on file:// or localhost with `?dev`. |
+| Phones and tablets: landscape-only with a rotate prompt; compact touch HUD that never sits under the stick, throttle or buttons; controls kept clear of iPhone notches; menus scroll by finger | Done (`dev/mobile.cjs`, `dev/swipe.cjs`) |
 | 16:9 scaling; text readable at 640×360 up to 1920×1080 | Done. Checked at 640×360, 800×450, 907×510, 960×540 and 1280×720. |
 | Physics the same at 60/144/165 Hz | Done (fixed sub-steps of ≤ 1/120 s) |
 | Small first download; load under 10 s | About 0.8 MB gzipped first load. Jets load when selected. Builds are about 17.5 MB each. |

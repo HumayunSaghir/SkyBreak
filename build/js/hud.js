@@ -193,6 +193,22 @@ const HUD = (() => {
     g.fillStyle = AMBER; g.fillRect(cx - 2, cy - 2, 4, 4)
   }
 
+  // Room for the speed/altitude tapes between the touch stick and the throttle slider (re-measured on resize).
+  let roomKey = '', room = 1e9, sl = 0, sr = 0
+  function touchRoom() {
+    const k = W + 'x' + H
+    if (k !== roomKey) {
+      roomKey = k; room = 1e9
+      // Notch / rounded-corner safe areas (iPhone landscape).
+      const pr = document.createElement('div'); pr.style.cssText = 'position:fixed;visibility:hidden;padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)'; document.body.appendChild(pr)
+      const cs = getComputedStyle(pr); sl = parseFloat(cs.paddingLeft) || 0; sr = parseFloat(cs.paddingRight) || 0; pr.remove()
+      const st = document.getElementById('stick'), th = document.getElementById('thrTrack')
+      if (st && st.offsetParent) room = min(room, W / 2 - st.getBoundingClientRect().right - 75)
+      if (th && th.offsetParent) room = min(room, th.getBoundingClientRect().left - W / 2 - 75)
+      room = max(room, W * .1)
+    }
+    return room
+  }
   function externalHUD(s, a, cam) {
     const cx = W / 2, cy = H / 2, sc = clamp(H / 900, .72, 1.3), metric = save.units === 'metric'
     glowOn('rgba(0,0,0,.7)', 3)
@@ -200,12 +216,12 @@ const HUD = (() => {
       const f = dirToScreen(v2.copy(a.vel).normalize(), cam)
       if (f.front && f.x > 0 && f.x < W && f.y > 0 && f.y < H) fpm(f.x, f.y, 6)
     }
-    const tH = 200 * sc, off = mob ? min(250 * sc, W * .27) : 250 * sc
+    const tH = mob ? min(200 * sc, H * .42) : 200 * sc, off = mob ? min(250 * sc, W * .17, touchRoom()) : 250 * sc, lo = mob ? 0 : 1
     tape(cx - off, cy, tH, fmt.speed(a.ias), metric ? 10 : 5, metric ? 50 : 20, v => String(v), -1, metric ? 'KM/H' : 'KTS', 56)
     tape(cx + off, cy, tH, fmt.alt(a.pos.y), metric ? 50 : 100, metric ? 250 : 500, v => metric ? String(v) : (v / 1000).toFixed(1), 1, metric ? 'ALT M' : 'ALT FT', 66)
-    text('M ' + a.mach.toFixed(2) + '  G ' + a.gLoad.toFixed(1), cx - off - 24, cy + tH / 2 + 18, 12.5, 'center', a.gLoad > a.spec.gMax * .95 ? RED : GREEN)
+    text('M ' + a.mach.toFixed(2) + '  G ' + a.gLoad.toFixed(1), cx - off - 24 * lo, cy + tH / 2 + 18, 12.5, 'center', a.gLoad > a.spec.gMax * .95 ? RED : GREEN)
     const agl = a.pos.y - a.groundHeight(a.pos.x, a.pos.z)
-    text((agl < 1500 ? 'R ' + fmt.alt(agl) + '  ' : '') + 'VS ' + (metric ? a.vel.y.toFixed(0) : round(a.vel.y * 196.85)), cx + off + 28, cy + tH / 2 + 18, 12.5, 'center')
+    text((agl < 1500 ? 'R ' + fmt.alt(agl) + '  ' : '') + 'VS ' + (metric ? a.vel.y.toFixed(0) : round(a.vel.y * 196.85)), cx + off + 28 * lo, cy + tH / 2 + 18, 12.5, 'center')
     const hdg = ((-a.heading / DEG) % 360 + 360) % 360
     headingTape(cx, mob ? 46 : 60 * sc, 320 * sc, hdg, 4 * sc)
     glowOff()
@@ -236,10 +252,10 @@ const HUD = (() => {
       if (w.status) text(w.status, qx + qw - 12, qy + 60, 12, 'right', w.statusColor || '#59d98a')
     } else {
       const thr = min(1, a.input.throttle)
-      text((a.ab > .05 ? 'AB ' + round(a.ab * 100) : 'THR ' + round(thr * 100)) + '%  FUEL ' + round(a.fuel), 12, 18, 11, 'left', a.ab > .05 ? AMBER : WHITE)
-      text((a.gear > .98 ? 'GEAR DN' : a.gear > .02 ? 'GEAR ···' : 'GEAR UP') + (a.flaps > .5 ? '  FLAPS' : '') + (a.airbrake > .3 ? '  SPDBRK' : ''), 12, 33, 11, 'left', a.gear > .02 && a.gear < .98 ? AMBER : WHITE)
-      text(w.label + (w.status ? '  ' + w.status : ''), W - 12, 66, 11, 'right', w.statusColor || WHITE)
-      text('IR ' + a.stores.ir + ' RDR ' + a.stores.rdr + ' ' + (a.flareCD > 0 ? 'FLR ' + Math.ceil(a.flareCD) + 's' : 'FLR READY'), W - 12, 81, 11, 'right', WHITE)
+      text((a.ab > .05 ? 'AB ' + round(a.ab * 100) : 'THR ' + round(thr * 100)) + '%  FUEL ' + round(a.fuel), 12 + sl, 18, 11, 'left', a.ab > .05 ? AMBER : WHITE)
+      text((a.gear > .98 ? 'GEAR DN' : a.gear > .02 ? 'GEAR ···' : 'GEAR UP') + (a.flaps > .5 ? '  FLAPS' : '') + (a.airbrake > .3 ? '  SPDBRK' : ''), 12 + sl, 33, 11, 'left', a.gear > .02 && a.gear < .98 ? AMBER : WHITE)
+      text(w.label + (w.status ? '  ' + w.status : ''), W - 12 - sr, 66, 11, 'right', w.statusColor || WHITE)
+      text('IR ' + a.stores.ir + ' RDR ' + a.stores.rdr + ' ' + (a.flareCD > 0 ? 'FLR ' + Math.ceil(a.flareCD) + 's' : 'FLR READY'), W - 12 - sr, 81, 11, 'right', WHITE)
     }
   }
 
@@ -328,7 +344,7 @@ const HUD = (() => {
   }
 
   function drawRadar(s, a) {
-    const R = mob ? 36 : 74, x = mob ? 14 + R : W - R - 16, y = mob ? 52 + R : H - R - 16
+    const R = mob ? 36 : 74, x = mob ? 14 + R + sl : W - R - 16, y = mob ? 52 + R : H - R - 16
     g.fillStyle = 'rgba(4,16,12,.62)'; g.beginPath(); g.arc(x, y, R, 0, TAU); g.fill()
     g.strokeStyle = 'rgba(125,255,162,.35)'; g.lineWidth = 1
     g.beginPath(); g.arc(x, y, R, 0, TAU); g.stroke(); g.beginPath(); g.arc(x, y, R / 2, 0, TAU); g.stroke()
@@ -371,7 +387,8 @@ const HUD = (() => {
     for (let i = msgs.length - 1; i >= 0; i--) { msgs[i].t -= dt; if (msgs[i].t <= 0) msgs.splice(i, 1) }
     if (!a) return
     if (!visible) return drawVignette(a)
-    mob = Input.touch && H < 620
+    // Touch devices (phones and tablets) use the compact HUD that leaves room for the on-screen controls.
+    mob = Input.touch
     g.lineCap = 'round'; g.lineJoin = 'round'
     const cockpit = s.view === 'cockpit'
     let anchor = { x: W / 2, y: H / 2 }
@@ -393,7 +410,7 @@ const HUD = (() => {
       my += lh
     }
     g.globalAlpha = 1
-    if (s.banner) { const y = mob ? 54 : H < 620 ? 62 : 30; text(s.banner.title, W / 2, y, mob ? 15 : 17, 'center', '#ffc24a'); text(s.banner.sub, W / 2, y + 17, 12, 'center', WHITE) }
+    if (s.banner) { const y = mob ? 68 : H < 620 ? 62 : 30; text(s.banner.title, W / 2, y, mob ? 15 : 17, 'center', '#ffc24a'); text(s.banner.sub, W / 2, y + 17, 12, 'center', WHITE) }
     drawRadar(s, a)
     if (s.fps) text(round(s.fps) + ' FPS', mob ? W / 2 : 14, mob ? H - 8 : 20, 12, mob ? 'center' : 'left', CYAN)
     drawVignette(a)
