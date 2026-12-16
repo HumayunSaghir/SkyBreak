@@ -4,7 +4,7 @@ const MODES = [
   { id: 'free', name: 'Free flight', desc: 'Take off from the base, fly anywhere and land back on the runway.' },
   { id: 'combat', name: 'Combat', desc: 'Scramble and fight stage after stage: 1 bandit, then 2, then 3… Any of the 20 jets may come at you. You are rearmed in the air between stages.' },
   { id: 'landing', name: 'Landing', desc: 'Start on a 10 km final approach. Follow the ILS and PAPI lights and touch down gently.' },
-  { id: 'school', name: 'Flight school', desc: 'Step-by-step lesson: take-off, climb, turn, afterburner, approach and landing.' }
+  { id: 'school', name: 'Flight school', desc: 'Step-by-step lessons: take-off, turning, thrust, guns, missiles and flares, then lock and shoot down a practice target.' }
 ]
 const RANKS = [[0, 'Cadet'], [500, 'Lieutenant'], [1500, 'Captain'], [3000, 'Major'], [5000, 'Lt. Colonel'], [7500, 'Colonel'], [10000, 'Ace']]
 
@@ -263,7 +263,7 @@ const Game = (() => {
     Portal.gameplay(true)
     resize()
     HUD.message(opts.mode === 'landing' ? 'Final approach · follow the ILS' : opts.mode === 'combat' ? 'Scramble! Take off — bandits expected' : 'Cleared for take-off, runway 36', '#59ff8a', 5)
-    if (!Input.touch) HUD.message('Shift / Z throttle · Space fire · R weapon · T lock · G gear', '#cfe8ff', 7)
+    if (!Input.touch) HUD.message('Shift / Z throttle · Space fire · R weapon · T target · G gear', '#cfe8ff', 7)
     save.flights++; store()
   }
 
@@ -301,7 +301,7 @@ const Game = (() => {
   function prepareRoster(roster) {
     S.prepared = S.prepared || []; S.prepQ = S.prepQ || []
     for (const sp of roster) Models.ensure(sp.id).then(() => {
-      if (!S || S.mode !== 'combat') return
+      if (!S || (S.mode !== 'combat' && S.mode !== 'school')) return
       const model = Models.build(sp, { number: String(10 + floor(Math.random() * 80)) })
       S.prepared.push({ id: sp.id, model, ready: false })
       const entry = S.prepared.at(-1)
@@ -458,7 +458,7 @@ const Game = (() => {
       else if (!(a.flareGap > 0)) {
         if (!(a.flareBursts > 0)) a.flareBursts = 3
         a.stores.flares = max(a.stores.flares, 6)
-        if (Weapons.dispense(a)) { Sound.fx.flare(); a.flareGap = .6; a.stores.flares = 6; a.stores.chaff = max(a.stores.chaff, 6); if (--a.flareBursts <= 0) a.flareCD = 5 }
+        if (Weapons.dispense(a)) { S.flareCount = (S.flareCount || 0) + 1; Sound.fx.flare(); a.flareGap = .6; a.stores.flares = 6; a.stores.chaff = max(a.stores.chaff, 6); if (--a.flareBursts <= 0) a.flareCD = 5 }
       }
     }
     if (Input.take('eject') && (a.health.hull < 60 || a.fire)) { HUD.message('EJECT! EJECT!', '#ff4a3a', 3); a.crash('Ejected', true); S.ejected = true }
@@ -621,7 +621,7 @@ const Game = (() => {
     if (cos(hd) > .5) { d = a.pos.z - L; ok = d > 150 }         // landing north on runway 36
     else if (cos(hd) < -.5) { d = -L - a.pos.z; ok = d > 150 }  // landing south on runway 18
     if (!ok || d > 22000 || abs(a.pos.x) > d * .35 + 400) return null
-    if (!(S.mode === 'landing' || S.mode === 'school' || a.gearDown)) return null
+    if (!(S.mode === 'landing' || a.gearDown)) return null
     const sx = cos(hd) > 0 ? 1 : -1
     const loc = -a.pos.x * sx / max(60, d * .045)
     const want = e + d * tan(3 * DEG), gs = (a.pos.y - want) / max(8, d * .013)
@@ -649,27 +649,71 @@ const Game = (() => {
   }
 
   // ---- Tutorial ----
+  // Flight school: take-off, turning, thrust, each weapon, flares, then a practice target to lock and
+  // destroy. Each step: [keyboard text, touch text, check(a, st), start(a, st)]; st is the step's own state.
+  const hdgDir = a => _v1.set(a.vel.x, 0, a.vel.z).normalize()
+  const turned = (a, st) => { const f = hdgDir(a), f0 = st.f0; return atan2(f0.z * f.x - f0.x * f.z, f0.x * f.x + f0.z * f.z) / DEG }  // + = left
   const LESSON = [
-    ['Bring the throttle to <b>100%</b>: hold <b>Shift</b>.', a => a.input.throttle >= .98],
-    ['Accelerate down the runway. Gently pull back with <b>S</b> at about 280 km/h to rotate and lift off.', a => !a.onGround && a.pos.y - S.elev > 15],
-    ['Raise the landing gear with <b>G</b>.', a => !a.gearDown && a.gear < .5],
-    ['Climb to <b>1,000 m</b>. Keep a moderate pitch.', a => a.pos.y - S.elev > 1000],
-    ['Roll with <b>A / D</b>, then pull <b>S</b> to turn. Turn around to fly south (heading 180).', a => cos(a.heading) < -.85],
-    ['Push the throttle past 100% (keep holding <b>Shift</b>) to light the <b>afterburner</b>.', a => a.ab > .5],
-    ['Throttle back with <b>Z</b>. Turn back north and line up with the runway. Follow the magenta <b>ILS</b> lines.', a => cos(a.heading) > .9 && a.pos.z > 4000 && abs(a.pos.x) < 800 && a.pos.z < 16000],
-    ['Lower the gear (<b>G</b>), slow to approach speed and keep the PAPI lights two white, two red.', a => a.gearDown && a.gear > .99],
-    ['Touch down gently on the runway.', a => a.onGround && S.landings > 0],
-    ['Hold <b>B</b> to brake to a stop. Lesson complete!', a => a.onGround && a.groundSpeed < 2]
+    ['Bring the throttle to <b>100%</b>: hold <b>Shift</b>.', 'Slide the <b>THR</b> slider (right) up to <b>100%</b>.', a => a.input.throttle >= .98],
+    ['Accelerate down the runway. At about <b>280 km/h</b> gently pull back with <b>S</b> to lift off.', 'Accelerate down the runway. At about <b>280 km/h</b> gently pull the <b>stick</b> back to lift off.', a => !a.onGround && a.pos.y - S.elev > 15],
+    ['Raise the landing gear with <b>G</b>.', 'Raise the landing gear: tap <b>GEAR</b>.', a => !a.gearDown && a.gear < .5],
+    ['Climb to <b>1,000 m</b>. Keep a moderate pitch.', 'Climb to <b>1,000 m</b>. Keep a moderate pitch.', a => a.pos.y - S.elev > 1000],
+    ['Turn <b>left</b>: roll with <b>A</b>, then pull <b>S</b> to tighten the turn. Turn 90°.', 'Turn <b>left</b>: push the <b>stick</b> left to bank, then pull it back to tighten the turn. Turn 90°.', (a, st) => turned(a, st) > 80, (a, st) => { st.f0 = hdgDir(a).clone() }],
+    ['Now turn <b>right</b>: roll with <b>D</b> and pull <b>S</b>. Turn 90°.', 'Now turn <b>right</b>: push the <b>stick</b> right and pull it back. Turn 90°.', (a, st) => turned(a, st) < -80, (a, st) => { st.f0 = hdgDir(a).clone() }],
+    ['More thrust: keep holding <b>Shift</b> past 100% to light the <b>afterburner</b>.', 'More thrust: slide <b>THR</b> to the very top to light the <b>afterburner</b>.', a => a.ab > .5],
+    ['Less thrust: hold <b>Z</b> to bring the throttle below <b>70%</b>.', 'Less thrust: slide <b>THR</b> down below <b>70%</b>.', a => a.input.throttle < .7],
+    ['Fire the gun: hold <b>Space</b> for a short burst.', 'Fire the gun: hold <b>FIRE</b> for a short burst.', (a, st) => st.g0 - a.stores.gun >= 15, (a, st) => { S.weapon = 'gun'; a.stores.gun = max(a.stores.gun, a.spec.gun); st.g0 = a.stores.gun }],
+    ['Switch weapon with <b>R</b> to a missile.', 'Switch weapon: tap <b>WPN</b> to select a missile.', a => S.weapon !== 'gun', () => schoolTarget('prepare')],
+    ['Fire the missile with <b>Space</b>.', 'Fire the missile: tap <b>FIRE</b>.', (a, st) => a.stores.ir + a.stores.rdr < st.m0, (a, st) => { a.stores.ir = max(a.stores.ir, 1); st.m0 = a.stores.ir + a.stores.rdr }],
+    ['Release <b>flares</b> with <b>F</b>: they decoy heat-seeking missiles fired at you.', 'Release <b>flares</b>: tap <b>FLR</b>. They decoy heat-seeking missiles fired at you.', (a, st) => (S.flareCount || 0) > st.n0, (a, st) => { st.n0 = S.flareCount || 0 }],
+    ['A practice target is ahead! Turn towards it: it <b>locks automatically</b> when it is in front of your nose (<b>T</b> switches targets).', 'A practice target is ahead! Turn towards it: it <b>locks automatically</b> when it is in front of your nose (<b>TGT ▸</b> switches targets).', a => schoolTarget('check') && S.locked === S.drone.a, (a, st) => { Object.assign(a.stores, { gun: a.spec.gun, ir: max(2, a.spec.ir), rdr: a.spec.rdr }); S.weapon = 'ir'; schoolTarget('spawn') }],
+    ['Destroy it! Get behind it, wait for the missile <b>tone</b> and fire with <b>Space</b> (or close in and use the gun with <b>R</b>). Keep firing until it blasts!', 'Destroy it! Get behind it, wait for the missile <b>tone</b> and tap <b>FIRE</b> (or close in and use the gun via <b>WPN</b>). Keep firing until it blasts!', a => schoolTarget('check') && S.drone.a.crashed]
   ]
-  const TOUCH_WORDS = { 'Shift': 'slide THR up', 'S': 'the stick (pull back)', 'G': 'GEAR', 'A / D': 'the stick (left/right)', 'Z': 'the THR slider', 'B': 'BRK' }
-  const touchText = t => t.replace(/<b>([^<]+)<\/b>/g, (m, k) => '<b>' + (TOUCH_WORDS[k] || k) + '</b>').replace('hold <b>slide THR up</b>', '<b>slide THR up</b>').replace(' (keep holding <b>slide THR up</b>)', ' (slide THR to the very top)')
+  // The practice target: a slow, unarmed MiG-21 flying gentle circles ahead of the player.
+  const DRONE_SPEC = () => AIRCRAFT_BY_ID.mig21
+  function schoolTarget(what) {
+    const p = S.player
+    if (what === 'prepare') { if (!S.dronePrep) { S.dronePrep = true; prepareRoster([DRONE_SPEC()]) } return }
+    if (what === 'spawn') { S.droneWant = true; return }
+    if (S.droneWant && !S.drone) {
+      if (!Models.ready(DRONE_SPEC().id)) { Models.ensure(DRONE_SPEC().id); return false }
+      const f = hdgDir(p), pos = p.pos.clone().addScaledVector(f, 3500)
+      pos.y = max(p.pos.y, World.surfaceAt(pos.x, pos.z) + 900)
+      const a = new Aircraft(DRONE_SPEC(), { ai: true }); a.gunDef = Weapons.gunFor(a.spec)
+      a.reset(pos, atan2(-f.x, -f.z), 170, false); a.gearDown = false; a.gear = 0; a.flaps = 0; a.rpm = .7; a.throttle = .6
+      Object.assign(a.stores, { gun: 0, ir: 0, rdr: 0, flares: 0, chaff: 0 })
+      const model = takePrepared(a.spec.id) || Models.build(a.spec, { number: '01' }); scene.add(model); a.model = model; Effects.attachFlames(model)
+      const pilot = new AIPilot(a, 0), alt0 = pos.y
+      // Unarmed, no evasion: steers a slow, wide circle and holds its altitude.
+      pilot.update = () => {
+        if (a.crashed) return
+        const d = hdgDir(a).applyAxisAngle(_v2.set(0, 1, 0), 7 * DEG); d.y = clamp((alt0 - a.pos.y) / 900, -.2, .2)
+        pilot.steer(d, .6); a.input.throttle = .6; a.gearDown = false
+      }
+      S.drone = { id: 'drone', a, model, pilot, gone: 0 }; S.enemies.push(S.drone)
+      HUD.message('Practice target ahead', '#ffc24a', 3); Sound.fx.beep(900, .15)
+    }
+    // Lost far behind: bring it back in front.
+    if (S.drone && !S.drone.a.crashed && S.drone.a.pos.distanceTo(p.pos) > 18000) {
+      const f = hdgDir(p), pos = p.pos.clone().addScaledVector(f, 4000); pos.y = max(p.pos.y, World.surfaceAt(pos.x, pos.z) + 900)
+      S.drone.a.reset(pos, atan2(-f.x, -f.z), 170, false); S.drone.a.gearDown = false; S.drone.a.gear = 0
+    }
+    return !!S.drone
+  }
   function tutorialUpdate() {
     if (S.tutorial < 0 || S.tutorial >= LESSON.length) return
-    const [text, check] = LESSON[S.tutorial]
-    $('#tutorial').innerHTML = `<small>LESSON ${S.tutorial + 1}/${LESSON.length}</small><br>${Input.touch ? touchText(text) : text}`
-    if (check(S.player)) {
+    if (S.prepQ && S.prepQ.length) prepareStep()
+    const [text, touch, check, start] = LESSON[S.tutorial], a = S.player
+    if (!S.tutStep || S.tutStep.i !== S.tutorial) { S.tutStep = { i: S.tutorial }; if (start) start(a, S.tutStep) }
+    $('#tutorial').innerHTML = `<small>LESSON ${S.tutorial + 1}/${LESSON.length}</small><br>${Input.touch ? touch : text}`
+    if (check(a, S.tutStep)) {
       S.tutorial++; Sound.fx.beep(1100, .1); S.xp += 30
-      if (S.tutorial >= LESSON.length) { save.tutorialDone = true; S.xp += 300; S.coins += 300; store(); HUD.message('Flight school complete! +300 XP', '#ffc24a', 6); setTimeout(() => end('Lesson complete', true), 2500) }
+      if (S.tutorial >= LESSON.length) {
+        save.tutorialDone = true; S.xp += 300; S.coins += 300; store()
+        $('#tutorial').innerHTML = '<small>FLIGHT SCHOOL COMPLETE</small><br>Great flying! <b>You are ready for Combat mode.</b>'
+        HUD.message('Flight school complete! +300 XP · +300 coins', '#ffc24a', 6)
+        setTimeout(() => end('Ready for combat!', true), 4000)
+      }
     }
   }
 
