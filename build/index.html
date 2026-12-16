@@ -28,8 +28,15 @@
 <main id="menu" hidden>
   <header class="top">
     <div class="brand"><svg class="mark" viewBox="0 0 24 24"><path d="M12 3 22 20l-10-4.6L2 20z"/></svg><span>SKYBREAK</span></div>
-    <div id="rank"><small>Rank</small><b id="rankName">Cadet</b><span class="xp"><i id="xpBar"></i></span><small id="xpText"></small></div>
-    <div id="coins" title="Coins: earned in combat, landings and flight; spend them on aircraft"><i>●</i><b id="coinText">0</b></div>
+    <div id="rank" class="chip" title="Rank: earn XP by flying, landing and winning fights">
+      <span id="rankBadge" class="badge"></span>
+      <span class="txt"><small>Rank</small><b id="rankName">Cadet</b></span>
+      <span class="prog"><span class="xp"><i id="xpBar"></i></span><small id="xpText"></small></span>
+    </div>
+    <div id="coins" class="chip" title="Coins: earned in combat, landings and flights · spend them on new aircraft">
+      <span class="badge coin"><svg viewBox="0 0 24 24"><defs><radialGradient id="cg" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#ffe9a3"/><stop offset=".55" stop-color="#f5b93a"/><stop offset="1" stop-color="#b8740f"/></radialGradient></defs><circle cx="12" cy="12" r="10" fill="url(#cg)"/><circle cx="12" cy="12" r="7.2" fill="none" stroke="#8a5408" stroke-opacity=".55" stroke-width="1.1"/><path d="m12 7.4 1.35 2.75 3.03.44-2.19 2.13.52 3.02L12 14.32l-2.71 1.42.52-3.02-2.19-2.13 3.03-.44z" fill="#8a5408" fill-opacity=".75"/></svg></span>
+      <span class="txt"><small>Coins</small><b id="coinText">0</b></span>
+    </div>
     <nav><button data-open="controls">Controls</button><button data-open="settings">Settings</button><button data-open="credits">Credits</button></nav>
   </header>
 
@@ -45,17 +52,18 @@
 
   <section id="mission">
     <div class="scroll">
-      <h3><span>01</span>Mode</h3>
+      <h3><span>1</span>Mode</h3>
       <div class="list" id="modeSeg"></div>
       <p id="modeDesc"></p>
-      <h3><span>02</span>Theatre</h3>
+      <h3><span>2</span>Map</h3>
       <div class="maps" id="mapSeg"></div>
-      <h3><span>03</span>Conditions</h3>
-      <div class="field"><label>Time</label><div class="seg" id="timeSeg"></div></div>
-      <div class="field"><label>Weather</label><div class="seg" id="wxSeg"></div></div>
-      <h3><span>04</span>Handling</h3>
-      <div class="field"><label>Flight model</label><div class="seg" id="fmSeg"></div></div>
-      <div class="field" id="diffBox"><label>Enemy skill</label><div class="seg" id="diffSeg"></div></div>
+      <button id="optToggle" class="opt-h" aria-expanded="true"><h3><span>3</span>Options</h3><em id="optSum"></em><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+      <div id="opts">
+        <div class="field"><label>Time</label><div class="seg" id="timeSeg"></div></div>
+        <div class="field"><label>Weather</label><div class="seg" id="wxSeg"></div></div>
+        <div class="field"><label>Flying</label><div class="seg" id="fmSeg"></div></div>
+        <div class="field" id="diffBox"><label>Enemies</label><div class="seg" id="diffSeg"></div></div>
+      </div>
     </div>
     <button id="fly"></button>
     <button id="adUnlock" hidden></button>

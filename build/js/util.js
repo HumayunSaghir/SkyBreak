@@ -30,10 +30,17 @@ const save = {
   quality: matchMedia('(pointer:coarse)').matches ? 1 : 2,
   volume: 0.8, music: 0.5, units: 'metric', model: 'assisted', difficulty: 1,
   invertPitch: false, mouseAim: false, fps: false, sensitivity: 1,
-  xp: 0, kills: 0, flights: 0, landings: 0, best: 0, unlocked: [], coins: 0, adProg: {}, aircraft: 'f16c', map: 0, time: 1, weather: 0,
-  tutorialDone: false
+  xp: 0, kills: 0, flights: 0, landings: 0, best: 0, unlocked: [], coins: 0, adProg: {}, aircraft: 'rafale', map: 0, time: 1, weather: 0,
+  tutorialDone: false, starter: 'rafale'
 }
-try { Object.assign(save, JSON.parse(localStorage.getItem('skybreak2') || '{}')) } catch (e) { }
+// Saves made before the Rafale became the free starter jet (no 'starter' field) keep the F-16 they flew.
+function adoptSave(o) {
+  if (!o || typeof o !== 'object') return
+  const old = !o.starter && Object.keys(o).length > 0
+  Object.assign(save, o)
+  if (old) { save.unlocked = Array.isArray(save.unlocked) ? save.unlocked : []; if (!save.unlocked.includes('f16c')) save.unlocked.push('f16c'); save.starter = 'rafale' }
+}
+try { adoptSave(JSON.parse(localStorage.getItem('skybreak2') || '{}')) } catch (e) { }
 function store() { const j = JSON.stringify(save); try { localStorage.setItem('skybreak2', j) } catch (e) { } if (typeof Portal !== 'undefined') Portal.persist(j) }
 
 // Canvas texture helper.

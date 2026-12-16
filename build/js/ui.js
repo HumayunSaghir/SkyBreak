@@ -55,12 +55,22 @@ const UI = (() => {
   }
 
   // ---- Main menu ----
+  // Rank insignia: a bar for Cadet, chevrons for the junior ranks, stars for the senior ones, a winged star for Ace.
+  function insignia(i) {
+    const ch = y => `<path d="M5 ${y + 5} 12 ${y} 19 ${y + 5}" />`, star = (x, y, r) => { let d = ''; for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, q = k % 2 ? r * .45 : r; d += (k ? 'L' : 'M') + (x + q * Math.cos(a)).toFixed(2) + ' ' + (y + q * Math.sin(a)).toFixed(2) } return `<path class="f" d="${d}Z"/>` }
+    const body = i === 0 ? '<path d="M12 5.5 18 17l-6-2.8L6 17z"/>' : i <= 3 ? [16, 11, 6].slice(0, i).map(y => ch(i === 1 ? y - 4 : i === 2 ? y - 2 : y)).join('')
+      : i === 4 ? star(12, 12, 6.5) : i === 5 ? star(7.5, 12, 4.4) + star(16.5, 12, 4.4) : star(12, 11, 5.5) + '<path d="M2.5 12.5c2.5 0 4 1.3 5 3M21.5 12.5c-2.5 0-4 1.3-5 3"/>'
+    return `<svg viewBox="0 0 24 24">${body}</svg>`
+  }
   function refreshRank() {
     const r = rank(), i = RANKS.indexOf(r), next = RANKS[i + 1]
     $('#rankName').textContent = r[1]
+    $('#rankBadge').innerHTML = insignia(i)
     $('#xpBar').style.width = next ? ((save.xp - r[0]) / (next[0] - r[0]) * 100) + '%' : '100%'
-    $('#xpText').textContent = save.xp + ' XP' + (next ? ' · next ' + next[0] : '')
+    $('#xpText').innerHTML = next ? `${coinFmt(save.xp)} / ${coinFmt(next[0])} XP<span class="nx"> · next: ${next[1]}</span>` : `${coinFmt(save.xp)} XP<span class="nx"> · top rank</span>`
+    $('#rank').title = next ? `Rank ${r[1]} · ${coinFmt(next[0] - save.xp)} XP to ${next[1]}` : `Rank ${r[1]} · the top rank`
     $('#coinText').textContent = coinFmt(save.coins)
+    $('#coins').title = `${coinFmt(save.coins)} coins · earned in combat, landings and flights · spend them on new aircraft`
   }
   // Segmented readouts (12 ticks) with the real figure alongside.
   function statBars(a) {
@@ -116,12 +126,12 @@ const UI = (() => {
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')
     const locked = !isUnlocked(a.id), fb = $('#fly'), cost = JET_COST[a.id], can = save.coins >= cost
     fb.classList.toggle('locked', locked && !can); fb.classList.toggle('buy', locked && can)
-    fb.innerHTML = !locked ? `<span>Launch</span>${Input.touch ? '' : '<kbd>Enter</kbd>'}`
-      : can ? `<span>Unlock · ${coinFmt(cost)} coins<small>You have ${coinFmt(save.coins)} coins</small></span>${LOCK}`
-      : `<span>${coinFmt(cost)} coins to unlock<small>You have ${coinFmt(save.coins)} · earn coins in Combat, landings and flights</small></span>${LOCK}`
+    fb.innerHTML = !locked ? `<span><svg class="play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg>Play</span>`
+      : can ? `<span>${LOCK}Unlock for ${coinFmt(cost)} coins<small>You have ${coinFmt(save.coins)} coins</small></span>`
+      : `<span>${LOCK}${coinFmt(cost)} coins to unlock<small>You have ${coinFmt(save.coins)} · earn more in combat, landings and flights</small></span>`
     const ab = $('#adUnlock'), trial = sel.trial === a.id
     ab.hidden = !locked || !Portal.rewardOK
-    if (locked && trial) { fb.classList.remove('locked', 'buy'); fb.innerHTML = `<span>Launch trial flight<small>One flight in the ${a.name} · unlock it for good with coins</small></span>${Input.touch ? '' : '<kbd>Enter</kbd>'}`; ab.hidden = true }
+    if (locked && trial) { fb.classList.remove('locked', 'buy'); fb.innerHTML = `<span><svg class="play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg>Play trial flight<small>One flight in the ${a.name} · unlock it for good with coins</small></span>`; ab.hidden = true }
     else if (locked) ab.innerHTML = adUnlocks(a.id) ? `<span>🎬 Watch an ad to unlock<small>Free · yours to keep</small></span>` : `<span>🎬 Watch an ad to try it<small>Free · fly it for one flight</small></span>`
     fleet()
     Game.showPreview(a.id)
@@ -130,8 +140,14 @@ const UI = (() => {
     const i = FLEET.findIndex(a => a.id === save.aircraft)
     save.aircraft = FLEET[(i + d + FLEET.length) % FLEET.length].id; store(); showAircraft()
   }
+  const MODE_ICON = {
+    free: '<path d="M12 3.5 13.6 10l6.4 3v1.6l-6.4-1.4-.5 4 2.4 1.9v1.3L12 19.5l-3.5.9v-1.3l2.4-1.9-.5-4-6.4 1.4V13l6.4-3z"/>',
+    combat: '<circle cx="12" cy="12" r="7"/><path d="M12 2.5v5M12 16.5v5M2.5 12h5M16.5 12h5"/><circle cx="12" cy="12" r="1.2" class="f"/>',
+    landing: '<path d="M7 21 10 3h4l3 18z"/><path d="M12 6.5v2M12 11.5v2.5M12 17v2" stroke-width="1.4"/><path d="M3 9.5c2-1.6 4-1.6 5.3-.6M21 9.5c-2-1.6-4-1.6-5.3-.6" stroke-width="1.3"/>',
+    school: '<path d="M2.5 9.5 12 5l9.5 4.5L12 14z"/><path d="M6.5 11.6v4.4c1.6 1.5 3.4 2.2 5.5 2.2s3.9-.7 5.5-2.2v-4.4M21.5 9.5v5"/>'
+  }
   function mission() {
-    seg($('#modeSeg'), MODES.map(m => ({ id: m.id, html: `<b>${m.name}</b><small>${m.desc}</small>` })), sel.mode, id => { sel.mode = id; mission() })
+    seg($('#modeSeg'), MODES.map(m => ({ id: m.id, html: `<svg viewBox="0 0 24 24">${MODE_ICON[m.id]}</svg><b>${m.name}</b><small>${m.desc}</small>` })), sel.mode, id => { sel.mode = id; mission() })
     $('#modeDesc').textContent = MODES.find(m => m.id === sel.mode).desc
     seg($('#mapSeg'), MAPS.map((m, i) => ({ html: '<span>' + m.name + '</span>', bg: 'url(img/map-' + i + '.jpg), ' + mapThumb(i) })), save.map, i => { save.map = i; store(); mission() })
     seg($('#timeSeg'), TIMES, save.time, i => { save.time = i; store(); mission() })
@@ -139,7 +155,11 @@ const UI = (() => {
     seg($('#fmSeg'), [{ id: 'assisted', name: 'Assisted' }, { id: 'realistic', name: 'Realistic' }], save.model, id => { save.model = id; store(); mission() })
     seg($('#diffSeg'), DIFFICULTY, save.difficulty, i => { save.difficulty = i; store(); mission() })
     $('#diffBox').style.display = sel.mode === 'combat' ? '' : 'none'
+    // Options fold into one summary line ("Day · Clear · Assisted") so the panel fits short screens.
+    const nm = (list, v) => { const x = list.find((o, i) => o.id === v || i === v); return x ? x.name : '' }
+    $('#optSum').textContent = [nm(TIMES, save.time), nm(WEATHER, save.weather), save.model === 'realistic' ? 'Realistic' : 'Assisted', sel.mode === 'combat' ? nm(DIFFICULTY, save.difficulty) : ''].filter(Boolean).join(' · ')
   }
+  function setOptions(open) { $('#mission').classList.toggle('closed', !open); $('#optToggle').setAttribute('aria-expanded', open) }
 
   // Map thumbnails: rendered views of each theatre (img/map-N.jpg, made by dev/thumbs.cjs); the painted palette view is the fallback.
   const thumbCache = {}
@@ -177,7 +197,7 @@ const UI = (() => {
     // No ad before the very first flight of a visit: players land in gameplay straight away.
     if (sel.flown) await Portal.commercialBreak()
     sel.flown = true
-    if (sel.mode === 'school' && !['f16c', 'mig29', 'm2000', 'jf17', 'mig21', 'f4e'].includes(id) && !save.tutorialDone) toast('Tip: flight school works with any aircraft')
+    if (sel.mode === 'school' && !['rafale', 'f16c', 'mig29', 'm2000', 'jf17', 'mig21', 'f4e'].includes(id) && !save.tutorialDone) toast('Tip: flight school works with any aircraft')
     Game.start({ aircraft: id, mode: sel.mode, map: save.map, time: save.time, weather: save.weather, assisted: save.model === 'assisted', difficulty: save.difficulty })
   }
 
@@ -318,11 +338,14 @@ const UI = (() => {
     $('#prevAc').onclick = () => step(-1); $('#nextAc').onclick = () => step(1)
     $('#fleetList').addEventListener('wheel', e => { if (abs(e.deltaY) > abs(e.deltaX)) { e.preventDefault(); const el = e.currentTarget; el.style.scrollBehavior = 'auto'; el.scrollLeft += e.deltaY; el.style.scrollBehavior = '' } }, { passive: false })
     $('#fly').onclick = fly
+    $('#optToggle').onclick = () => { Sound.init(); Sound.fx.click(); setOptions($('#mission').classList.contains('closed')) }
+    // Options start folded on short screens (phones in landscape), open where there is room.
+    setOptions(innerHeight > 620)
     $('#adUnlock').onclick = adUnlock
     document.querySelectorAll('[data-open]').forEach(b => b.onclick = () => ({ settings, controls, credits })[b.dataset.open](false))
     $('#pauseBtn').onclick = e => { e.currentTarget.blur(); Game.pause() }
     $('#camBtn').onclick = () => Input.press('camera')
-    if (!AIRCRAFT_BY_ID[save.aircraft]) save.aircraft = 'f16c'
+    if (!AIRCRAFT_BY_ID[save.aircraft]) save.aircraft = 'rafale'
     if (!save.tutorialDone) sel.mode = 'school'
     showAircraft(); mission(); refreshRank()
     if (DEV) $('#rank').insertAdjacentHTML('beforeend', '<small style="color:var(--amber)">Dev build · all aircraft unlocked</small>')

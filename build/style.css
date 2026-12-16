@@ -38,12 +38,23 @@ button:focus-visible{outline:2px solid var(--amber);outline-offset:1px}
 #stage .hint{white-space:nowrap;position:absolute;left:50%;bottom:6px;transform:translateX(-50%);font:11px var(--cond);letter-spacing:.24em;text-transform:uppercase;color:var(--mute)}
 
 /* Top bar */
-.top{grid-area:top;display:flex;align-items:center;gap:28px;padding-bottom:14px;margin-bottom:14px;border-bottom:1px solid #ffffff0f}
-#rank{display:flex;align-items:center;gap:10px;font-family:var(--cond)}
-#rank small{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--mute)}
-#rank b{font-weight:600;font-size:15px;letter-spacing:.06em;color:var(--text)}
-.xp{width:110px;height:3px;background:#ffffff14}.xp i{display:block;height:100%;background:var(--amber)}
-#rank #xpText{letter-spacing:.06em;text-transform:none;color:var(--dim);font-family:var(--mono);font-size:11px}
+.top{grid-area:top;display:flex;align-items:center;gap:14px;padding-bottom:14px;margin-bottom:14px;border-bottom:1px solid #ffffff0f}
+.top .brand{margin-right:14px}
+/* Progress chips: rank (insignia, name, XP towards the next rank) and coins (coin, amount). */
+.chip{display:flex;align-items:center;gap:10px;padding:6px 14px 6px 7px;border:1px solid var(--line);border-radius:999px;background:linear-gradient(#ffffff0a,#ffffff03);font-family:var(--cond);line-height:1.1}
+#info h1{text-wrap:balance}
+.chip .badge{flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:50%}
+.chip .badge svg{width:22px;height:22px}
+.chip .txt{display:flex;flex-direction:column;gap:2px}
+.chip small{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--mute)}
+.chip b{font-weight:600;font-size:16px;letter-spacing:.04em;color:var(--text)}
+#rankBadge{background:radial-gradient(circle at 35% 30%,#3a4654,#1b222b);border:1px solid #f0a43a66}
+#rankBadge svg{fill:none;stroke:var(--amber2);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}#rankBadge svg .f{fill:var(--amber2);stroke-width:1}
+#rank .prog{display:flex;flex-direction:column;gap:5px;margin-left:6px}
+.xp{width:130px;height:5px;border-radius:3px;background:#ffffff14;overflow:hidden}.xp i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,var(--amber),var(--amber2))}
+#rank #xpText{font:11px var(--mono);letter-spacing:0;text-transform:none;color:var(--dim)}
+#coins .badge{width:30px;height:30px}#coins .badge svg{width:30px;height:30px;filter:drop-shadow(0 0 5px #ffb23a55)}
+#coins b{font-family:var(--mono);font-size:17px;color:#ffd257}
 .top nav{margin-left:auto;display:flex;gap:4px}
 .top nav button{background:none;border:0;color:var(--dim);font:13px var(--cond);letter-spacing:.14em;text-transform:uppercase;padding:8px 12px}
 .top nav button:hover{color:var(--text);background:#ffffff08}
@@ -69,8 +80,11 @@ button:focus-visible{outline:2px solid var(--amber);outline-offset:1px}
 #mission h3 span{font-family:var(--mono);letter-spacing:0;color:var(--amber);font-size:11px}
 #mission label{display:block;margin:0 0 5px;font:11px var(--cond);letter-spacing:.16em;text-transform:uppercase;color:var(--mute)}
 .list{display:grid;gap:4px}
-.list button{display:grid;grid-template-columns:3px 1fr;column-gap:12px;text-align:left;padding:9px 12px 9px 0;background:none;border:1px solid transparent}
-.list button::before{content:"";grid-row:1/3;background:transparent;border-radius:2px}
+.list button{display:grid;grid-template-columns:3px 20px 1fr;align-items:center;column-gap:10px;text-align:left;padding:9px 12px 9px 0;background:none;border:1px solid transparent}
+.list button::before{content:"";grid-row:1/3;align-self:stretch;background:transparent;border-radius:2px}
+.list button svg{grid-row:1/3;width:20px;height:20px;fill:none;stroke:var(--dim);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.list button svg .f{fill:var(--dim)}
+.list button.on svg{stroke:var(--amber2)}.list button.on svg .f{fill:var(--amber2)}
+.list button small{grid-column:3}
 .list button b{font:500 15px var(--cond);letter-spacing:.04em}
 .list button small{color:var(--mute);font-size:12px;line-height:1.35}
 .list button:hover{background:#ffffff06}
@@ -90,13 +104,25 @@ button:focus-visible{outline:2px solid var(--amber);outline-offset:1px}
 .seg button:last-child{border-right:0}
 .seg button:hover{color:var(--text);background:#ffffff06}
 .seg button.on{background:#f0a43a1f;color:var(--amber2)}
-#fly{margin:0;border:0;border-top:1px solid var(--line);border-radius:0 0 4px 4px;background:var(--amber);color:#16110a;padding:15px 18px;display:flex;align-items:center;justify-content:space-between;text-align:left;font:600 18px var(--cond);letter-spacing:.24em;text-transform:uppercase}
+#fly{margin:0;border:0;border-top:1px solid var(--line);border-radius:0 0 4px 4px;background:var(--amber);color:#16110a;padding:15px 18px;display:flex;align-items:center;justify-content:center;text-align:center;font:600 18px var(--cond);letter-spacing:.24em;text-transform:uppercase}
 #fly:hover{background:var(--amber2)}
 #fly kbd{font:500 11px var(--mono);letter-spacing:0;padding:2px 6px;border:1px solid #16110a55;border-radius:2px;opacity:.75}
 #fly.locked{background:var(--panel2);color:var(--text);border-top-color:var(--line)}
 #fly.locked:hover{background:#1c232a}
 #fly small{display:block;font:12px var(--cond);letter-spacing:.06em;text-transform:none;color:var(--dim);margin-top:3px}
-#fly svg{width:18px;height:18px;flex:none}
+#fly>span{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:0 10px}
+#fly small{flex-basis:100%;text-align:center}
+#fly svg{width:18px;height:18px;flex:none;fill:currentColor}
+#fly svg.play{width:20px;height:20px}
+/* Options: a header that folds the time / weather / flying / enemies rows into one summary line. */
+.opt-h{display:flex;align-items:center;gap:10px;width:100%;margin:6px 0 0;padding:0;background:none;border:0;text-align:left;color:inherit}
+.opt-h h3{margin:10px 0 8px!important;flex:none}
+.opt-h em{flex:1;min-width:0;font:12px var(--cond);font-style:normal;letter-spacing:.04em;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+.opt-h svg{width:16px;height:16px;flex:none;fill:none;stroke:var(--dim);stroke-width:2;transition:transform .2s}
+.opt-h:hover svg{stroke:var(--text)}
+#mission:not(.closed) .opt-h em{visibility:hidden}
+#mission:not(.closed) .opt-h svg{transform:rotate(180deg)}
+#mission.closed #opts{display:none}
 
 /* Fleet strip */
 #fleet{grid-area:fleet;display:flex;align-items:stretch;gap:6px;margin-top:14px;padding-top:12px;border-top:1px solid #ffffff0f}
@@ -199,7 +225,10 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--line);b
 }
 @media (max-height:480px){
   #menu{padding:8px 14px 6px}
-  .top{gap:14px}.brand{font-size:16px}#rank .xp,#rank #xpText,#rank small{display:none}
+  .top{gap:10px}.brand{font-size:16px}.top .brand{margin-right:4px}
+  .chip{padding:3px 11px 3px 4px;gap:7px}.chip .badge{width:26px;height:26px}.chip .badge svg{width:18px;height:18px}#coins .badge svg{width:24px;height:24px}
+  .chip small{font-size:9px}.chip b{font-size:14px}#coins b{font-size:14px}
+  #rank .nx{display:none}#rank #xpText{font-size:10px}.xp{width:70px;height:4px}#rank .prog{margin-left:2px;gap:4px}
   #acStats{display:none}
   #fleetList button svg.pf{display:none}#fleetList button{flex-basis:auto;padding:6px 10px}
   #stick{width:min(30vw,44vh,150px);height:min(30vw,44vh,150px)}
@@ -213,6 +242,7 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--line);b
   #info h1{font-size:22px}#info p{font-size:12px}.eyebrow{font-size:10px}
   #mission .scroll{padding:2px 10px 8px}.maps button{height:32px}.list button b{font-size:13px}
   .top nav button{padding:4px 6px;font-size:11px;letter-spacing:.1em}
+  #rank .prog{display:none}
 }
 /* Portrait phones and tablets: stage on top, setup below, page scrolls. */
 @media (max-aspect-ratio:1/1){
@@ -236,15 +266,13 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--line);b
 #cover i{display:block;width:160px;height:2px;margin-top:14px;background:linear-gradient(90deg,transparent,var(--amber),transparent);background-size:200% 100%;animation:coverbar 1.1s linear infinite}
 @keyframes coverbar{from{background-position:100% 0}to{background-position:-100% 0}}
 
-#coins{display:flex;align-items:center;gap:7px;font:600 15px var(--mono);color:var(--amber);padding:5px 12px;border:1px solid var(--line);border-radius:3px;background:rgba(0,0,0,.25)}
-#coins i{font-style:normal;color:#ffd257;text-shadow:0 0 6px #ffb23a88}
 #fly.buy{background:var(--amber);color:#16110a}
 #adUnlock{margin:0;border:0;border-top:1px solid var(--line);border-radius:0 0 4px 4px;background:#1b2838;color:#d6e4f2;padding:11px 18px;display:flex;align-items:center;justify-content:space-between;text-align:left;font:600 14px var(--cond);letter-spacing:.14em;text-transform:uppercase}
 #adUnlock:hover{background:#243650}
 #adUnlock small{display:block;font:12px var(--cond);letter-spacing:.04em;text-transform:none;color:#9fb4c9;margin-top:2px}
 #adUnlock .pips{display:flex;gap:4px}#adUnlock .pips i{width:14px;height:6px;border-radius:2px;background:#ffffff22}#adUnlock .pips i.on{background:#59ff8a}
 .revive{text-align:center}.revive .big{font:600 44px var(--mono);color:var(--amber);margin:6px 0}
-#adUnlock{padding:9px 18px;font-size:13px}#adUnlock>span:first-child{flex:1;min-width:0}#adUnlock .pips{flex:none;margin-left:12px}
+#adUnlock{padding:9px 18px;font-size:13px;justify-content:center;text-align:center}#adUnlock>span:first-child{min-width:0}#adUnlock .pips{flex:none;margin-left:12px}
 #fly.buy small{color:#16110acc}
 @media (max-height:600px) and (min-aspect-ratio:1/1){dialog{padding:14px 18px;max-height:94vh}dialog h2{margin:0 0 4px;font-size:20px}.result{grid-template-columns:1fr auto 1fr auto;column-gap:16px;margin:8px 0}.result span,.result b{padding:5px 0}.revive .big{font-size:32px;margin:2px 0}}
 /* The page blocks touch panning (no page scroll in a portal iframe); real scroll areas opt back in. */
