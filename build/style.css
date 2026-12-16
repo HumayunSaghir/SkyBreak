@@ -246,3 +246,11 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--line);b
 @media (max-height:600px) and (min-aspect-ratio:1/1){dialog{padding:14px 18px;max-height:94vh}dialog h2{margin:0 0 4px;font-size:20px}.result{grid-template-columns:1fr auto 1fr auto;column-gap:16px;margin:8px 0}.result span,.result b{padding:5px 0}.revive .big{font-size:32px;margin:2px 0}}
 /* The page blocks touch panning (no page scroll in a portal iframe); real scroll areas opt back in. */
 #mission .scroll,dialog,#menu .scroll{touch-action:pan-y}#fleetList{touch-action:pan-x}
+/* Phones in landscape: the stats column is hidden, so the jet stage takes its place; the jet's name
+   sits over the stage's top-left corner and the jet is framed in the wide area that is left. */
+@media (max-height:480px) and (min-aspect-ratio:1/1){
+  #menu{grid-template-areas:"top top top" "stage stage mission" "fleet fleet fleet"}
+  #info{grid-area:stage;align-self:start;z-index:1;pointer-events:none}
+  #stage{margin-top:56px}
+  #fly small,#adUnlock small{display:none}#fly{padding:10px 16px;font-size:14px;letter-spacing:.14em}#adUnlock{padding:8px 16px;font-size:12px;letter-spacing:.08em}
+}
