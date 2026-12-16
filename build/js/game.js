@@ -144,9 +144,19 @@ const Game = (() => {
 
   // Drag-to-rotate in the hangar.
   let drag = null
-  canvas.addEventListener('pointerdown', e => { if (state === 'menu') { drag = { x: e.clientX, y: e.clientY }; orbit.auto = false } })
-  addEventListener('pointermove', e => { if (drag && state === 'menu') { orbit.yaw -= (e.clientX - drag.x) * .008; orbit.pitch = clamp(orbit.pitch + (e.clientY - drag.y) * .005, .02, 1.2); drag.x = e.clientX; drag.y = e.clientY } })
-  addEventListener('pointerup', () => { if (drag) setTimeout(() => { if (!drag) orbit.auto = true }, 2500); drag = null })
+  // Hangar: drag to turn the jet. On phones the browser used to claim the swipe as a page scroll and cancel
+  // the touch (pointercancel, no pointerup): the drag stayed half-open, the jet froze and auto-spin only
+  // resumed after some later tap. Now the canvas captures the pointer, takes no browser gestures
+  // (touch-action: none) and every way a touch can end (up, cancel, lost capture) closes the drag.
+  let spinTimer = 0
+  canvas.addEventListener('pointerdown', e => {
+    if (state !== 'menu') return
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; orbit.auto = false; clearTimeout(spinTimer)
+    try { canvas.setPointerCapture(e.pointerId) } catch (_) { }
+  })
+  canvas.addEventListener('pointermove', e => { if (drag && drag.id === e.pointerId && state === 'menu') { orbit.yaw -= (e.clientX - drag.x) * .008; orbit.pitch = clamp(orbit.pitch + (e.clientY - drag.y) * .005, .02, 1.2); drag.x = e.clientX; drag.y = e.clientY } })
+  const endDrag = e => { if (!drag || (e && e.pointerId !== drag.id)) return; drag = null; clearTimeout(spinTimer); spinTimer = setTimeout(() => { if (!drag) orbit.auto = true }, 2500) }
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(ev, endDrag)
 
   function renderMenu(dt) {
     if (!preview) return
@@ -914,5 +924,5 @@ const Game = (() => {
   }
 
   function boot() { resize(); requestAnimationFrame(frame) }
-  return { _orbit: (y, p) => { orbit.yaw = y; orbit.pitch = p; orbit.auto = false }, _ils: () => S && computeILS(S.player), _step: dt => { if (S) { step(dt); updateCamera(dt) } }, start, toMenu, pause, resume, boot, checkOrientation, showPreview, resize, renderer, get state() { return state }, get session() { return S }, get _camera() { return camera }, get _menuScene() { return menuScene }, get _preview() { return preview && preview.userData.spec.id }, get _previewId() { return previewId }, end }
+  return { _orbit: (y, p) => { orbit.yaw = y; orbit.pitch = p; orbit.auto = false }, _orbitYaw: () => orbit.yaw, _ils: () => S && computeILS(S.player), _step: dt => { if (S) { step(dt); updateCamera(dt) } }, start, toMenu, pause, resume, boot, checkOrientation, showPreview, resize, renderer, get state() { return state }, get session() { return S }, get _camera() { return camera }, get _menuScene() { return menuScene }, get _preview() { return preview && preview.userData.spec.id }, get _previewId() { return previewId }, end }
 })()
