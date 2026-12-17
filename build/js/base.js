@@ -50,11 +50,15 @@ const Base = (() => {
       }
       const g = new T.BufferGeometry()
       g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); g.setIndex(idx)
-      const m = new T.Mesh(g, new T.MeshLambertMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }))
+      const m = new T.Mesh(g, new T.MeshLambertMaterial({ map: tex, transparent: true, depthWrite: false, ...layer(5) }))
       m.renderOrder = 2; m.receiveShadow = true; group.add(m)
     }
     decals = new Map()
   }
+  // Pavement layers lie centimetres apart, far less than the depth buffer can tell apart a few km
+  // away (worse on phone and Mac GPUs), so each layer gets its own polygon-offset step: the order
+  // ground < shoulder < taxiway/apron < links < runway < markings < baked shadows always holds.
+  const layer = k => ({ polygonOffset: true, polygonOffsetFactor: -1 - k * .5, polygonOffsetUnits: -4 * (k + 1) })
   const white = paint(8, 8, g => { g.fillStyle = '#f2f2ee'; g.fillRect(0, 0, 8, 8) })
   const yellow = paint(8, 8, g => { g.fillStyle = '#e6b52e'; g.fillRect(0, 0, 8, 8) })
 
@@ -156,7 +160,7 @@ const Base = (() => {
       const vault = worldUV(new T.CylinderGeometry(14, 14, 32, 24, 1, false, 0, PI).rotateZ(PI / 2).translate(-370, 0, z), 4, 4)
       part(vault, mat('concrete'), 0, 0, 0)
       const door = worldUV(new T.PlaneGeometry(22, 11).rotateY(PI / 2).translate(-353.85, 5.5, z), 6, 6)
-      part(door, mat('door', { roughness: .6, metalness: .3 }), 0, 0, 0)
+      part(door, mat('door', { roughness: .6, metalness: .3, ...layer(1) }), 0, 0, 0)
       part(new T.BoxGeometry(.8, 1.2, 24), mat('concrete'), -353.6, 11.2, z)
       solids.push({ min: new V3(-386, 0, z - 14), max: new V3(-354, 14, z + 14) })
     }
@@ -188,7 +192,7 @@ const Base = (() => {
         const cap = new T.CircleGeometry(26, 28, 0, PI).scale(1, 6 / 26, 1).rotateY(PI / 2).translate(hx + s * 24, 10, hz)
         part(worldUV(cap, 4, 4), mat('metal', {}), 0, 0, 0).material.side = T.DoubleSide
       }
-      part(worldUV(new T.PlaneGeometry(46, 9.4).rotateY(PI / 2).translate(hx + 24.06, 4.7, hz), 6, 6), mat('door', { roughness: .6, metalness: .3 }), 0, 0, 0)
+      part(worldUV(new T.PlaneGeometry(46, 9.4).rotateY(PI / 2).translate(hx + 24.06, 4.7, hz), 6, 6), mat('door', { roughness: .6, metalness: .3, ...layer(1) }), 0, 0, 0)
       part(new T.BoxGeometry(.6, .6, 50), mat('concrete'), hx + 24.3, 9.6, hz)
       solids.push({ min: new V3(hx - 24, 0, hz - 26), max: new V3(hx + 24, 16, hz + 26) })
     }
@@ -257,7 +261,7 @@ const Base = (() => {
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new T.Float32BufferAttribute(col, 4)); g.setIndex(idx)
     g.computeBoundingSphere()
-    const m = new T.Mesh(g, new T.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }))
+    const m = new T.Mesh(g, new T.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: T.DoubleSide, ...layer(6) }))
     m.renderOrder = 3; group.add(m)
   }
 
@@ -267,9 +271,9 @@ const Base = (() => {
     const L = RUNWAY.halfLength, W = RUNWAY.halfWidth
     // Shoulders and runway.
     const tex = asphalt(); tex.repeat.set(1, 2 * L / 60)
-    const runway = new T.Mesh(new T.PlaneGeometry(2 * W, 2 * L), new T.MeshStandardMaterial({ map: tex, roughness: .9 }))
+    const runway = new T.Mesh(new T.PlaneGeometry(2 * W, 2 * L), new T.MeshStandardMaterial({ map: tex, roughness: .9, ...layer(4) }))
     runway.rotation.x = -PI / 2; runway.position.y = .04; runway.receiveShadow = true; group.add(runway)
-    const shoulder = new T.Mesh(new T.PlaneGeometry(2 * W + 30, 2 * L + 240), new T.MeshStandardMaterial({ color: '#5e5f5a', roughness: 1 }))
+    const shoulder = new T.Mesh(new T.PlaneGeometry(2 * W + 30, 2 * L + 240), new T.MeshStandardMaterial({ color: '#5e5f5a', roughness: 1, ...layer(1) }))
     shoulder.rotation.x = -PI / 2; shoulder.position.y = .02; shoulder.receiveShadow = true; group.add(shoulder)
 
     // Markings for both ends.
@@ -296,14 +300,15 @@ const Base = (() => {
     for (const s of [-1, 1]) decal(white, s * (W - .6), 0, .9, 2 * L - 4)
 
     // Taxiway and apron (west side).
-    const taxi = new T.Mesh(new T.PlaneGeometry(23, 2 * L - 200), new T.MeshStandardMaterial({ map: tex.clone(), roughness: .9 }))
+    const taxi = new T.Mesh(new T.PlaneGeometry(23, 2 * L - 200), new T.MeshStandardMaterial({ map: tex.clone(), roughness: .9, ...layer(2) }))
     taxi.rotation.x = -PI / 2; taxi.position.set(-150, .03, 0); taxi.receiveShadow = true; group.add(taxi)
     decal(yellow, -150, 0, .3, 2 * L - 220)
+    const linkMat = taxi.material.clone(); Object.assign(linkMat, layer(3))   // links cross the taxiway and shoulder
     for (const z of [-L + 160, -500, 500, L - 160]) {
-      const link = new T.Mesh(new T.PlaneGeometry(130, 20), taxi.material); link.rotation.x = -PI / 2; link.position.set(-87, .035, z); group.add(link)
+      const link = new T.Mesh(new T.PlaneGeometry(130, 20), linkMat); link.rotation.x = -PI / 2; link.position.set(-87, .035, z); group.add(link)
       decal(yellow, -87, z, 128, .3, PI / 2)
     }
-    const apron = new T.Mesh(new T.PlaneGeometry(240, 900), new T.MeshStandardMaterial({ map: apronTex(), roughness: .95 }))
+    const apron = new T.Mesh(new T.PlaneGeometry(240, 900), new T.MeshStandardMaterial({ map: apronTex(), roughness: .95, ...layer(2) }))
     apron.rotation.x = -PI / 2; apron.position.set(-290, apronY - .02, 200); apron.receiveShadow = true; group.add(apron)
 
     buildings()
