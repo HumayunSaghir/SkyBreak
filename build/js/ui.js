@@ -228,7 +228,8 @@ const UI = (() => {
   function open(html, onReady) { dlg.innerHTML = html; if (!dlg.open) dlg.showModal(); onReady && onReady(); dlg.querySelectorAll('[data-close]').forEach(b => b.onclick = () => dlg.close()) }
   // While paused: Esc / P on the pause menu resumes; on a sub-page (settings, controls) Esc goes back.
   dlg.addEventListener('cancel', e => { if (Game.state === 'paused') { e.preventDefault(); if ($('#pResume')) { dlg.close(); Game.resume() } else dlg.close() } })
-  dlg.addEventListener('keydown', e => { if (e.code === 'KeyP' && Game.state === 'paused' && $('#pResume')) { e.preventDefault(); dlg.close(); Game.resume() } })
+  // stopPropagation: the same key press must not also reach the game's key handler, which would pause again.
+  dlg.addEventListener('keydown', e => { if (e.code === 'KeyP' && Game.state === 'paused' && $('#pResume')) { e.preventDefault(); e.stopPropagation(); dlg.close(); Game.resume() } })
 
   function hangar() {
     const cards = AIRCRAFT.map(a => {
