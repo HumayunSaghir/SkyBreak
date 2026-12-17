@@ -118,7 +118,7 @@ const Game = (() => {
       const cap = [1.25, 1.5, 1.75, 2][save.quality], budget = [.6, .85, 1.1, 1.5][save.quality] * 1e6
       const fit = Math.sqrt(budget / (innerWidth * innerHeight))
       pr = max(min(dpr, 1), min(dpr, cap, fit) * dynScale)
-    } else pr = [.75, 1, 1, min(1.75, dpr)][save.quality] * dynScale   // Ultra: 1.75x is ~25% fewer pixels than 2x on Retina screens, still sharp
+    } else pr = [.75, 1, min(1.25, dpr), min(1.75, dpr)][save.quality] * dynScale   // High: native on 125%-scaled laptops (1x looked soft); Ultra: 1.75x is ~25% fewer pixels than 2x on Retina, still sharp
     renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight, false)
     camera.aspect = menuCam.aspect = innerWidth / innerHeight
     camera.updateProjectionMatrix(); menuCam.updateProjectionMatrix()

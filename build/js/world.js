@@ -179,7 +179,9 @@ const World = (() => {
     g.setAttribute('iNode', nodes); g.instanceCount = 0
     uniforms.uN = { value: TER.N }; uniforms.uR0 = { value: TER.r0 }; uniforms.uAGL = { value: 0 }
     const mat = new T.MeshLambertMaterial({ color: '#ffffff' })
-    const fragN = quality >= 3
+    // Per-pixel normals (Ultra) were dropped: lighting the exact surface on the coarse far triangles
+    // drew visible facets, and three extra height evaluations per pixel cost a lot of frame time.
+    const fragN = false
     mat.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, uniforms)
       sh.vertexShader = sh.vertexShader
@@ -481,9 +483,13 @@ const World = (() => {
   function deckDensity(x, z) { return smooth(state.deckTh - .1, state.deckTh + .1, deckNoise(x, z)) }
   const DECK_N = 176, DECK_CELL = 320
   function makeDeck() {
-    const mat = new T.ShaderMaterial({
-      fog: true, side: T.DoubleSide, alphaToCoverage: true,
-      uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { map: { value: cloudTex }, th: { value: 0 }, above: { value: 1 }, sunDir: { value: new V3() }, lit: { value: new T.Color() }, shade: { value: new T.Color() }, time: { value: 0 } }]),
+    // Two passes over one grid: an opaque core (depth-writing, so it hides the land or sky behind it)
+    // and a blended soft edge. Alpha-to-coverage did both in one pass but drew a square dither grid and
+    // stepped bands on many GPUs with anti-aliasing on.
+    const U = T.UniformsUtils.merge([T.UniformsLib.fog, { map: { value: cloudTex }, th: { value: 0 }, above: { value: 1 }, sunDir: { value: new V3() }, lit: { value: new T.Color() }, shade: { value: new T.Color() }, time: { value: 0 }, edgeOnly: { value: 1 } }])
+    const mk = core => new T.ShaderMaterial({
+      fog: true, side: T.DoubleSide, transparent: !core, depthWrite: core, defines: core ? { CORE: 1 } : {},
+      uniforms: U,
       vertexShader: `uniform float th,above; varying vec3 vW,vN; varying float vBig,vT,vH;
         ${deckGLSL}
         #include <fog_pars_vertex>
@@ -501,7 +507,7 @@ const World = (() => {
           vec4 mvPosition=viewMatrix*w; gl_Position=projectionMatrix*mvPosition;
           #include <fog_vertex>
         }`,
-      fragmentShader: `uniform sampler2D map; uniform float th,above,time; uniform vec3 sunDir,lit,shade; varying vec3 vW,vN; varying float vBig,vT,vH;
+      fragmentShader: `uniform sampler2D map; uniform float th,above,time,edgeOnly; uniform vec3 sunDir,lit,shade; varying vec3 vW,vN; varying float vBig,vT,vH;
         #include <fog_pars_fragment>
         void main(){
           vec2 p=vW.xz; float dist=length(cameraPosition-vW);
@@ -510,7 +516,12 @@ const World = (() => {
           float b1=texture2D(map,u1).a, b2=above>.5?texture2D(map,u2).a:.5;
           float n=vBig+((b1-.5)*.42+(b2-.5)*.2)*fd;
           float dens=smoothstep(th-.16,th+.16,n);
-          float alpha=smoothstep(.25,.85,dens); if(alpha<.03) discard;
+          float alpha=smoothstep(.25,.85,dens);
+          #ifdef CORE
+            if(alpha<.985) discard;
+          #else
+            if(alpha<.02||(edgeOnly>.5&&alpha>=.985)) discard;
+          #endif
           vec3 col;
           if(above>.5){
             float e=.015; float gx=texture2D(map,u1+vec2(e,0.)).a-b1, gz=texture2D(map,u1+vec2(0.,e)).a-b1;
@@ -535,9 +546,10 @@ const World = (() => {
     const g = new T.PlaneGeometry(DECK_N * DECK_CELL, DECK_N * DECK_CELL, DECK_N, DECK_N).rotateX(-PI / 2)
     const pa = g.attributes.position, half = DECK_N * DECK_CELL / 2
     for (let i = 0; i < pa.count; i++) { const x = pa.getX(i), z = pa.getZ(i); if (abs(x) >= half - 1 || abs(z) >= half - 1) { const k = R * 1.3 / max(abs(x), abs(z)); pa.setX(i, x * k); pa.setZ(i, z * k) } }
-    const m = new T.Mesh(g, mat)
-    m.frustumCulled = false; m.renderOrder = -1
-    return m
+    const core = new T.Mesh(g, mk(true)), edge = new T.Mesh(g, mk(false))
+    core.frustumCulled = edge.frustumCulled = false; edge.renderOrder = 2
+    const grp = new T.Group(); grp.add(core, edge); grp.userData = { core, edge, u: U }
+    return grp
   }
   let deck = null; const _murk = new T.Color()
 
@@ -741,7 +753,7 @@ const World = (() => {
     state.smokeLight = { sunDir: sunDir.clone(), lit: cu.lit.value.clone(), shade: cu.shade.value.clone() }
     trees = makeTrees(quality); if (trees) scene.add(trees)
     deck = makeDeck(); scene.add(deck)
-    { const du = deck.material.uniforms; state.deckTh = deckTh(wx.clouds); du.th.value = state.deckTh; du.sunDir.value.copy(sunDir); du.lit.value.copy(cu.lit.value); du.shade.value.copy(cu.shade.value)
+    { const du = deck.userData.u; state.deckTh = deckTh(wx.clouds); du.th.value = state.deckTh; du.sunDir.value.copy(sunDir); du.lit.value.copy(cu.lit.value); du.shade.value.copy(cu.shade.value)
       state.fogD = scene.fog.density; state.fogC = scene.fog.color.clone(); state.murkC = cu.shade.value.clone().lerp(cu.lit.value, .55); su.murkCol.value.copy(state.murkC) }
 
     // Wind: constant direction with gusts (turbulence) scaled by weather.
@@ -759,10 +771,14 @@ const World = (() => {
     if (water) { water.position.set(camPos.x, 0, camPos.z); water.material.uniforms.time.value += dt }
     clouds.material.uniforms.center.value.copy(camPos)
     if (deck) {
-      const above = camPos.y > DECK.mid, du = deck.material.uniforms
+      const above = camPos.y > DECK.mid, du = deck.userData.u
       // Snapped to whole cells: vertices land where the previous ones were, so the shapes never swim.
       deck.position.set(Math.round(camPos.x / DECK_CELL) * DECK_CELL, 0, Math.round(camPos.z / DECK_CELL) * DECK_CELL); du.above.value = above ? 1 : 0; du.time.value += dt
-      deck.renderOrder = above ? -1 : -11   // first: above, the land it covers is skipped; below, the sky it covers
+      // Above: opaque core first (the land it covers is never shaded) + soft edges blended after; over
+      // a solid deck there are no edges. Below: one blended pass (it only covers the cheap sky).
+      const ud = deck.userData, solid = state.deckTh < -5
+      ud.core.visible = above; ud.core.renderOrder = -1
+      ud.edge.visible = !(above && solid); du.edgeOnly.value = above ? 1 : 0
       // Inside the cloud: thick mist, not a white-out. Visibility ~1 km at the core, thinner near the
       // surfaces, and patchy (denser and thinner puffs drift past); brighter towards the sunlit top.
       const cx = camPos.x, cz = camPos.z, ty = deckTopY(cx, cz), by = deckBaseY(cx, cz)

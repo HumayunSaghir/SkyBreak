@@ -128,7 +128,7 @@ const Sound = (() => {
   let shaperCurve = null
   function shaper() {
     if (!shaperCurve) { shaperCurve = new Float32Array(1024); for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; shaperCurve[i] = Math.tanh(x * 3.2) / Math.tanh(3.2) } }
-    const w = ctx.createWaveShaper(); w.curve = shaperCurve; w.oversample = '2x'; return w
+    const w = ctx.createWaveShaper(); w.curve = shaperCurve; w.oversample = 'none'; return w
   }
   // Echo of the surroundings: a decaying tail plus rolls (reflections off hills arriving late and
   // smeared). Long and rolling in mountains and canyons, short over open sea.
@@ -148,7 +148,9 @@ const Sound = (() => {
   }
   function setTerrain(map) {
     if (!ctx || !echo) return
-    const [tau, rolls, len] = [[1.7, 6, 6], [2.1, 8, 7], [.8, 1, 3.5], [1.3, 3, 5]][map] || [1.2, 3, 5]
+    // Kept short (reverb cost grows with its length and competes with the game for the CPU); the
+    // rolls carry the rolling character within it.
+    const [tau, rolls, len] = [[1.15, 5, 3.4], [1.35, 6, 3.4], [.7, 1, 2.4], [1, 3, 3]][map] || [1, 3, 3]
     echo.buffer = makeIR(tau, rolls, len)
   }
 
