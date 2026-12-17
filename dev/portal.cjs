@@ -53,7 +53,7 @@ const srv = http.createServer((q, r) => { const u = q.url.split('?')[0]; if (u =
   await p.mouse.move(600, 400); await p.mouse.wheel(0, 800); await p.waitForTimeout(300)
   step('host scroll after keys/wheel', await p.evaluate(() => scrollY))
   // First flight of the visit: straight into gameplay, no ad before it.
-  await pick('f16c')
+  await pick('rafale')
   await f.click('#fly'); await f.waitForFunction(() => Game.state === 'flying', null, { timeout: 60000 }); await f.waitForTimeout(500)
   step('first flight, no ad', await f.evaluate(() => window.__sdk.some(x => x.startsWith('commercial')) ? 'AD SHOWN' : 'ok'))
   await p.keyboard.press('Escape'); await f.waitForTimeout(300); const ps = await f.evaluate(() => Game.state)
@@ -67,13 +67,13 @@ const srv = http.createServer((q, r) => { const u = q.url.split('?')[0]; if (u =
   if (shown) {
     await f.click('#adUnlock'); await f.waitForTimeout(1000)
     step('ad unlock mig21', await f.evaluate(() => save.unlocked.includes('mig21') ? 'unlocked' : 'not unlocked; toast=' + $('#toast').textContent + ' button ' + ($('#adUnlock').hidden ? 'hidden' : 'shown')))
-    await pick('rafale')
-    if (await f.evaluate(() => $('#adUnlock').hidden)) step('ad trial rafale', 'button hidden (ads unavailable)')
+    await pick('f22')
+    if (await f.evaluate(() => $('#adUnlock').hidden)) step('ad trial f22', 'button hidden (ads unavailable)')
     else { await f.click('#adUnlock'); await f.waitForTimeout(1000) }
-    if (!await f.evaluate(() => $('#adUnlock').hidden) || adMode === 'ok') step('ad trial rafale', await f.evaluate(() => $('#fly').innerText.replace(/\s+/g, ' ').slice(0, 40)))
+    if (!await f.evaluate(() => $('#adUnlock').hidden) || adMode === 'ok') step('ad trial f22', await f.evaluate(() => $('#fly').innerText.replace(/\s+/g, ' ').slice(0, 40)))
     if (adMode === 'ok') {
       await f.click('#fly'); await f.waitForFunction(() => Game.state === 'flying', null, { timeout: 60000 })
-      step('trial flight', await f.evaluate(() => Game.session.opts.aircraft + ' unlocked=' + save.unlocked.includes('rafale')))
+      step('trial flight', await f.evaluate(() => Game.session.opts.aircraft + ' unlocked=' + save.unlocked.includes('f22')))
       await f.evaluate(() => Game.toMenu()); await f.waitForTimeout(500)
     }
   }
@@ -81,7 +81,7 @@ const srv = http.createServer((q, r) => { const u = q.url.split('?')[0]; if (u =
   await f.evaluate(() => Game.start({ aircraft: 'f16c', mode: 'combat', map: 0, time: 1, weather: 0, assisted: true, difficulty: 1 }))
   await f.waitForFunction(() => Game.state === 'flying')
   await f.evaluate(async () => { const S = Game.session, a = S.player; a.reset(new THREE.Vector3(0, 4000, 0), 0, 260, false); a.gearDown = false; a.gear = 0; S.airTime = 10; for (let i = 0; i < 60 * 40 && S.stageState !== 'fight'; i++) { Game._step(1 / 30); if (i % 300 === 0) await new Promise(r => setTimeout(r, 0)) } a.crash('Shot down', true); for (let i = 0; i < 150; i++) Game._step(1 / 30) })
-  await f.waitForSelector('#dlg[open]', { timeout: 15000 })
+  await f.waitForFunction(() => $('#dlg').open, null, { timeout: 15000 })
   if (await f.$('#rvYes')) {
     step('revive buttons', await f.evaluate(() => [...document.querySelectorAll('.revive .actions button')].map(b => b.textContent + '(' + b.className + ')').join(' | ')))
     await f.click('#rvYes'); await f.waitForTimeout(1200)

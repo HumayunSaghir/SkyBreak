@@ -1,130 +1,144 @@
-# Skybreak — portal submission kit
+# Skybreak — CrazyGames submission kit
 
-Requirements checked against the live Poki (developers.poki.com/guide) and CrazyGames (docs.crazygames.com/requirements) docs on 2026-12-16.
+**Decision: CrazyGames first.** Do not upload to Poki or any other web portal while the game is on CrazyGames (see "Poki later" at the end).
 
-## ⚠ Decide first: Poki or CrazyGames
-
-Poki's standard deal is **web-exclusive**: a game on Poki may not also be on other web portals (Steam and app stores are fine). Pick one route:
-
-- **Route A, CrazyGames only:** quicker. Basic Launch takes 7–21 days, and its players are mostly on desktop.
-- **Route B, Poki first:** bigger audience if the game passes the web-fit test. Don't upload it to CrazyGames while you wait for Poki's answer. If Poki says no, go to CrazyGames.
-- To use both, ask Poki Developer Support about a non-exclusive deal **before** uploading anywhere.
-
-## Upload files (built by `package.ps1`)
-
-| File | Upload where and when |
-|---|---|
-| `Skybreak-Poki.zip` | Poki (Poki SDK v2) |
-| `Skybreak-CrazyGames-Basic.zip` | CrazyGames, **Basic Launch**. Ads are switched off there, so this build hides every ad button, as CrazyGames requires. |
-| `Skybreak-CrazyGames.zip` | CrazyGames, **after you are moved to Full Launch** (ads, revive, double coins). |
-
-## Store assets (`launch/covers/`)
-
-| File | Use |
-|---|---|
-| `crazygames-1920x1080.jpg` | CrazyGames landscape cover (16:9) |
-| `crazygames-800x1200.jpg` | CrazyGames portrait cover (2:3) |
-| `crazygames-800x800.jpg` | CrazyGames square cover (1:1) |
-| `preview-landscape-1920x1080.mp4` | CrazyGames landscape preview video: 16 s, no sound, starts on the cover |
-| `preview-portrait-1080x1620.mp4` | CrazyGames portrait preview video (2:3) |
-| `poki-thumbnail-1024x1024.png` | Poki static thumbnail: square, full-bleed, no text (Poki's advice) |
-| `screenshot-1-chase.png`, `screenshot-2-cockpit.png`, `screenshot-3-arctic.png` | Poki's 3 gameplay screenshots (also usable on CrazyGames) |
-| `preview-landscape-1920x1080.mp4` | Can also serve as Poki's animated thumbnail (asked for at soft release) |
-
-Re-render: `node dev/cover.cjs …` (images) and `node dev/video.cjs …` (videos). Usage is at the top of each script.
+Kit updated 2026-12-17 for the current game: Rafale as the starter jet, the PLAY button, the new flight school, the cloud layer, the new flyby sound and the new graphics. The portal rules below were checked against docs.crazygames.com/requirements on 2026-12-16.
 
 ---
 
-## Store page text
+## 1. Files to upload (built by `package.ps1`, in the repo root)
+
+| File | When |
+|---|---|
+| `Skybreak-CrazyGames-Basic.zip` | **Now**, for Basic Launch. Ads are off on CrazyGames during Basic Launch, so this build hides every ad button, as CrazyGames requires. |
+| `Skybreak-CrazyGames.zip` | **Later**, only when CrazyGames moves the game to Full Launch. It has ads, revive and double coins. |
+
+Each zip is about 17.5 MB, with 51 files. The first load is about 0.8 MB, and jets load when they are chosen. Both are well inside CrazyGames' limits (250 MB, 1500 files, 50 MB initial, 20 MB on the mobile homepage).
+
+## 2. Images and videos (`launch/covers/`)
+
+All were re-rendered on 2026-12-17 with the current graphics: a Su-57 over the Islands in daylight.
+
+| File | CrazyGames field |
+|---|---|
+| `crazygames-1920x1080.jpg` | Landscape cover (16:9) |
+| `crazygames-800x1200.jpg` | Portrait cover (2:3) |
+| `crazygames-800x800.jpg` | Square cover (1:1) |
+| `preview-landscape-1920x1080.mp4` | Landscape preview video (16 s, no sound, starts on the cover) |
+| `preview-portrait-1080x1620.mp4` | Portrait preview video (2:3) |
+| `screenshot-1-chase.png`, `screenshot-2-cockpit.png`, `screenshot-3-arctic.png` | Extra screenshots, if the form asks for them |
+| `poki-thumbnail-1024x1024.png` | Not needed for CrazyGames; kept for a later Poki version |
+
+To re-render, use `node dev/cover.cjs su57 2 1 <W>x<H> -2.4 -0.08 <zoom> -25 <out> 1 <left|top>` and `node dev/video.cjs <W>x<H> <cover.jpg> <out> su57 2 1`.
+
+---
+
+## 3. Store page text (copy and paste)
 
 **Title:** Skybreak
 
-**Short description (1 line):**
+**Short description:**
 Fly 20 real fighter jets over mountains, canyons, islands and the Arctic, and fight wave after wave of enemy jets.
 
 **Description:**
-Take the controls of 20 real fighter jets, from the F-16 and MiG-21 to the F-22, Su-57 and J-20. Each one has its own speed, turn rate, thrust and weapons.
+Take the controls of 20 real fighter jets, from the Rafale, F-16 and MiG-29 to the F-22, Su-57 and J-20. Each one has its own speed, turn rate, thrust and weapons.
 
+- **Flight school:** new to jets? Learn step by step: take-off, turning, throttle and afterburner, the gun, missiles, switching weapons and flares. Then lock on to a practice target and shoot it down. When you finish, you carry on in free flight, ready for combat.
 - **Combat:** scramble from the runway and survive endless stages. Stage 1 is one enemy jet, stage 2 is two, and so on. Lock on, fire guided missiles, use your gun, and drop flares when a missile is coming.
-- **Landing:** start on a 10 km final approach. Follow the ILS and runway lights and touch down as softly as you can.
-- **Free flight:** take off and explore four big theatres at dawn, day, sunset or night, in clear, cloudy or overcast weather.
-- **Flight school:** learn take-off, turns, afterburner and landing step by step.
+- **Landing:** start on a 10 km final approach. Follow the ILS and the runway lights and touch down as softly as you can.
+- **Free flight:** take off and explore four big maps at dawn, day, sunset or night, in clear, scattered or overcast weather. Climb through the clouds and fly above them.
 
-Earn coins for kills, stages, landings and flight time, and unlock new jets in the hangar. Choose assisted handling for easy arcade flying, or realistic handling for a true flight-sim feel.
+Start with the Rafale. Earn coins for kills, stages, landings and flight time, and unlock new jets in the hangar. Choose assisted handling for easy arcade flying, or realistic handling for a true flight-sim feel. Works on PC, tablet and phone.
 
-**Controls (desktop):**
+**Controls (keyboard):**
 - W / S or ↑ / ↓: pitch
 - A / D or ← / →: roll
 - Q / E: rudder
 - Shift / Z: throttle up / down; hold Shift at 100% for afterburner
+- X: throttle to idle
 - Space: fire
 - R: change weapon
-- T: lock target
+- T or Tab: lock / switch target
 - F: flares
 - G: landing gear
-- B: brakes
-- C: change camera
-- P or Esc: pause
-- X: throttle to idle
+- B: brakes and airbrake
+- C or V: change camera
+- P: pause
 - M: mute
-- H: hide HUD
+- H: hide the HUD
 - L: eject
 
-**Controls (mobile):**
+**Controls (touch):**
 - Left stick: pitch and roll
-- Throttle slider
-- On-screen buttons: FIRE, WPN, LOCK, FLR, GEAR, BRK
+- THR slider: throttle (top = afterburner)
+- FIRE: gun or missile
+- WPN: change weapon
+- TGT ▸: switch target (enemies in view lock automatically)
+- FLR: flares and chaff
+- GEAR / BRK: landing gear / brakes and airbrake
+- ◁R  R▷: rudder
+- Drag on the right side of the screen: look around
 
-**Category / tags:** Flight, Airplane, Simulator, Shooting, War, 3D, Jet, Military
+**Category:** Simulation (or Flying, if offered)
+**Tags:** Flight, Airplane, Jet, Simulator, Shooting, War, Military, 3D
 
-**Orientation:** Landscape only. Works on desktop, tablet and mobile with touch controls; phones and tablets held upright show a "turn your device sideways" screen (and a flight pauses). On CrazyGames set the orientation to **Landscape** in the submission form. Poki recommends portrait support but does not require it; a flight sim is played in landscape.
+**Orientation:** Landscape. If a phone or tablet is held upright, the game shows a "turn your device sideways" screen and pauses the flight.
 
 ---
 
-## Portal rules and how the game meets them
+## 4. Step by step on developer.crazygames.com
 
-| Rule (source) | Status |
+1. **Sign up** at developer.crazygames.com. Fill in your profile and **payment details**. PayPal doesn't receive payments in Pakistan, so check which payout options CrazyGames offers (for example Payoneer or a bank transfer) and set one up now.
+2. **Add the game:** HTML5, upload `Skybreak-CrazyGames-Basic.zip`.
+3. **Preview / QA tool:** open the game there and check that:
+   - it loads, the menu appears and **PLAY** starts a flight;
+   - the SDK shows "gameplay start" when you press PLAY and "gameplay stop" when you pause or return to the menu;
+   - it also works in the **mobile preview** (touch controls appear and the rotate screen shows in portrait).
+4. **Fill in the form:**
+   - Paste the title, descriptions, controls and tags from section 3.
+   - Upload the 3 covers and the 2 videos from section 2.
+   - Tick **Progress Save**: the game saves through the CrazyGames Data module.
+   - Orientation: **Landscape**. Platforms: **Desktop and Mobile**.
+   - Credits: say the 3D jet models are CC Attribution 4.0 and credited in the game's Credits screen.
+5. **Submit.** Review usually takes a few days.
+6. **Basic Launch** runs for at least 7 days and 500 plays, at most 21 days. CrazyGames watches:
+   - average playtime (aim for 10+ minutes),
+   - day-1 retention (10–15%),
+   - share of visits that play at least 1 minute (80%+),
+   - cover click rate.
+7. **Full Launch:** if CrazyGames moves the game up, replace the build with `Skybreak-CrazyGames.zip` to turn ads on. Nothing else changes.
+
+**Send me the Basic Launch numbers after 1–2 weeks** and I'll improve whatever is weakest.
+
+---
+
+## 5. CrazyGames rules and how the game meets them
+
+| Rule | Status |
 |---|---|
-| SDK: init, loading finished, gameplay start on play/resume/revive, stop on pause, crash, menu (both) | Done. Never two identical events in a row, and none during ads (checked by `dev/portal.cjs`). |
-| gameplayStart only after the player's first action, not on load (Poki) | Done (on Launch) |
-| No ad before the first flight; midgame ads only at natural breaks; no in-game ad timers (both) | Done. First Launch of a visit plays straight away; later Launch / Fly again ask the portal, which caps the frequency. |
-| Mute audio during ads; on CrazyGames, mute when the ad **starts** | Done |
-| Pause the game and block the UI during ads (CrazyGames) | Done (input blocked until the ad ends) |
-| Reward only on a finished ad, never on an error or with an ad blocker (both) | Done |
-| One ad = one reward, no chained ads (both) | Done. One ad unlocks a jet costing ≤ 800 coins for good, or gives a one-flight trial of a dearer jet. Coins are the non-ad way to unlock. |
-| Reward buttons: 🎬 icon, not green, a standard button of the same or bigger size beside or above (Poki), same size and font (CrazyGames) | Done (Launch/coins above the ad button; "No thanks" beside "🎬 Revive"; Hangar / Fly again beside "🎬 Double coins") |
-| No rewarded buttons without effect (CrazyGames Basic Launch, ad blockers) | Done. The Basic build hides them. The full build hides them after `adsDisabled` / `adblock`, or when `hasAdblock()` reports one. |
-| Revive offered at most once per run, not on every death (CrazyGames) | Done |
-| Respect the CrazyGames `muteAudio` setting over the game's own mute | Done |
-| Progress saved with the CrazyGames Data module (Full Launch) | Done (synced on every save; the platform copy wins on load). **Tick "Progress Save" in the CrazyGames submission form.** |
-| Touch controls by the CrazyGames device type, not touch detection | Done (`user.systemInfo.device.type`) |
-| No in-game fullscreen button (CrazyGames) | Done (none) |
-| Space, arrows, Page keys and the mouse wheel never scroll the portal page | Done (tested in an iframe) |
-| No external links, logins, chat, other ad networks or external requests besides the SDK | Done |
-| Works in incognito / blocked storage | Done (storage calls are wrapped) |
-| Clean build, no debug tools | Done. Dev unlock-all only on file:// or localhost with `?dev`. |
-| Phones and tablets: landscape-only with a rotate prompt; compact touch HUD that never sits under the stick, throttle or buttons; controls kept clear of iPhone notches; menus scroll by finger | Done (`dev/mobile.cjs`, `dev/swipe.cjs`) |
-| 16:9 scaling; text readable at 640×360 up to 1920×1080 | Done. Checked at 640×360, 800×450, 907×510, 960×540 and 1280×720. |
-| Physics the same at 60/144/165 Hz | Done (fixed sub-steps of ≤ 1/120 s) |
-| Small first download; load under 10 s | About 0.8 MB gzipped first load. Jets load when selected. Builds are about 17.5 MB each. |
-| Total size ≤ 250 MB, ≤ 1500 files, initial ≤ 50 MB (CrazyGames; ≤ 20 MB for the mobile homepage) | Done |
+| SDK: init, loading start/finished, gameplay start on play, resume and revive, stop on pause, crash and menu | Done. No event fires twice in a row, and none during ads (`dev/portal.cjs`). |
+| No ad before the first flight; mid-game ads only at natural breaks | Done. The first PLAY of a visit starts straight away. |
+| Mute audio when an ad starts; pause the game and block input during ads | Done |
+| Rewarded: reward only on a finished ad; one ad = one reward | Done. One ad unlocks a jet costing ≤ 800 coins for good, or gives one trial flight in a more expensive jet. |
+| No rewarded buttons without effect (Basic Launch, ad blockers, `adsDisabled`) | Done. The Basic build hides them, and the full build hides them after `adsDisabled` or when an ad blocker is found. |
+| Revive offered at most once per run | Done |
+| Respect the CrazyGames `muteAudio` setting | Done |
+| Progress saved with the Data module | Done |
+| Touch controls chosen by the CrazyGames device type | Done |
+| No in-game fullscreen button; Esc not required (P pauses) | Done. On phones, the first touch goes fullscreen. |
+| Keys and the mouse wheel never scroll the portal page | Done (tested in an iframe) |
+| No external links, logins, chat, other ad networks or outside requests | Done |
+| Works in incognito / with blocked storage | Done |
+| Clean build, no debug tools | Done |
+| Readable from 640×360 to 1920×1080; same physics at 60/144/165 Hz | Done |
+| Smooth on mid-range phones and Intel laptop graphics | Done. Tested on a Pixel 3 XL, an M1 MacBook and Intel UHD; the resolution adjusts automatically. |
 | English, PEGI 12 friendly (no gore) | Done |
-| Pause with P or Esc. CrazyGames advises against Esc only (it also leaves fullscreen); P works there. | Done |
-| Credits for every 3D model (CC Attribution 4.0) | In-game Credits screen |
+| Credits for every 3D model (CC BY 4.0) | Done (in-game Credits screen) |
+
+**Possible question from CrazyGames:** the jets use real names (F-16, Rafale, Su-57…). If CrazyGames asks about this, renaming the jets is a quick change.
 
 ---
 
-## Things only you can do on the portal websites
+## Poki later
 
-### Poki (if route B)
-1. Sign up at developers.poki.com and create the game.
-2. Upload `Skybreak-Poki.zip`. Open **Poki Inspector**, tick every QA module, check the Event Log and resolve anything in the Warnings tab. Test Desktop, Mobile (QR code) and the Scaling tests.
-3. Record the 10 playtest recordings that unlock the player-fit test. Add `poki-thumbnail-1024x1024.png` and the 3 screenshots.
-4. Pass the player-fit test: average playtime over 3 minutes, and at least 25% of plays over 3 minutes. Then the web-fit test (CTR, time on page, conversion), then final review.
-
-### CrazyGames (route A, or after a Poki "no")
-1. Sign up at developer.crazygames.com, then add the game (HTML5, upload).
-2. Upload `Skybreak-CrazyGames-Basic.zip`. In the preview/QA tool, check that the game loads and that the "gameplay start" event fires.
-3. Add the 3 covers and the 2 preview videos. Tick **Progress Save**. Set the orientation to landscape. Paste the description, controls and tags.
-4. Basic Launch lasts at least 7 days and 500 plays (maximum 21 days). Targets: playtime 10+ min, day-1 retention 10–15%, 80%+ of visits playing at least 1 min, and good cover CTR.
-5. When moved to Full Launch, upload `Skybreak-CrazyGames.zip` (ads on).
+Poki usually wants **web exclusivity**, so the same game can't be on both. The plan is: if Skybreak does well on CrazyGames, build a rebranded, improved version (new name, new jets and features) and submit that to Poki. `Skybreak-Poki.zip` and `poki-thumbnail-1024x1024.png` are kept for that.
