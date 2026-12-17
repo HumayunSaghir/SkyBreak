@@ -342,9 +342,9 @@ const World = (() => {
   function makeSky() {
     const mat = new T.ShaderMaterial({
       side: T.BackSide, depthWrite: false, fog: false,
-      uniforms: { sunDir: { value: new V3() }, horizon: { value: new T.Color() }, zenith: { value: new T.Color() }, sunColor: { value: new T.Color() }, night: { value: 0 }, cover: { value: .3 }, cloudMap: { value: cloudTex }, time: { value: 0 } },
+      uniforms: { sunDir: { value: new V3() }, horizon: { value: new T.Color() }, zenith: { value: new T.Color() }, sunColor: { value: new T.Color() }, night: { value: 0 }, cover: { value: .3 }, cloudMap: { value: cloudTex }, time: { value: 0 }, murk: { value: 0 }, murkCol: { value: new T.Color() } },
       vertexShader: 'varying vec3 vDir;void main(){vDir=position;vec4 p=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_Position=p.xyww;}',
-      fragmentShader: `uniform vec3 sunDir,horizon,zenith,sunColor;uniform float night,cover,time;uniform sampler2D cloudMap;varying vec3 vDir;
+      fragmentShader: `uniform vec3 sunDir,horizon,zenith,sunColor,murkCol;uniform float night,cover,time,murk;uniform sampler2D cloudMap;varying vec3 vDir;
         float hash(vec3 p){return fract(sin(dot(p,vec3(12.9898,78.233,45.164)))*43758.5453);}
         void main(){
           vec3 d=normalize(vDir); float y=d.y;
@@ -358,6 +358,7 @@ const World = (() => {
           float c=texture2D(cloudMap,uv).a*texture2D(cloudMap,uv*2.3+.3).a*2.;
           col=mix(col,mix(vec3(1.),sunColor,.25)*(1.-night*.85),clamp(c*cover,0.,.8)*smoothstep(0.,.15,y));
           if(night>.5){ float st=step(.9985,hash(floor(d*600.)))*smoothstep(0.,.3,y); col+=vec3(st*.9); }
+          col=mix(col,murkCol,murk);   // inside the cloud deck
           gl_FragColor=vec4(col,1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -449,6 +450,70 @@ const World = (() => {
   }
 
   // Cumulus: each cloud is a cluster of lit billboard puffs with a flat base.
+  // ---- Cloud deck: a stratocumulus layer at a realistic 3.2-3.7 km. Climbing out you break through it
+  // into sunshine over a sea of cloud tops. Coverage follows the weather (Clear: broken with big gaps,
+  // Overcast: solid). Drawn before the terrain with depth writes, so every covered pixel skips the
+  // terrain shading behind it; above a solid deck the land is not drawn at all.
+  const DECK = { base: 3200, top: 3700 }
+  // Large-scale coverage noise, identical in JS and GLSL (the CPU needs it for the in-cloud fog).
+  function deckNoise(x, z) {
+    let n = 0, a = .5, px = x / 6500, pz = z / 6500
+    for (let i = 0; i < 4; i++) { n += a * sin(px + 1.3 * i) * sin(pz * 1.17 + .7 * i); const qx = px * .8 - pz * .6 + 3.1, qz = px * .6 + pz * .8 - 1.7; px = qx * 2.03; pz = qz * 2.03; a *= .5 }
+    return n
+  }
+  const deckGLSL = `float deckNoise(vec2 p){ float n=0.,a=.5; p/=6500.; for(int i=0;i<4;i++){ float fi=float(i); n+=a*sin(p.x+1.3*fi)*sin(p.y*1.17+.7*fi); p=vec2(p.x*.8-p.y*.6+3.1,p.x*.6+p.y*.8-1.7)*2.03; a*=.5; } return n; }`
+  const deckTh = cover => cover >= .85 ? -9 : .32 - cover * .95   // Clear: broken, Scattered: mostly closed, Overcast: solid
+  function deckDensity(x, z) { return smooth(state.deckTh - .1, state.deckTh + .1, deckNoise(x, z)) }
+  function makeDeck() {
+    const mat = new T.ShaderMaterial({
+      fog: true, side: T.DoubleSide, alphaToCoverage: true,
+      uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { map: { value: cloudTex }, th: { value: 0 }, above: { value: 1 }, sunDir: { value: new V3() }, lit: { value: new T.Color() }, shade: { value: new T.Color() }, time: { value: 0 } }]),
+      vertexShader: `varying vec3 vW;
+        #include <fog_pars_vertex>
+        void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vec4 mvPosition=viewMatrix*w; gl_Position=projectionMatrix*mvPosition;
+        #include <fog_vertex>
+        }`,
+      fragmentShader: `uniform sampler2D map; uniform float th,above,time; uniform vec3 sunDir,lit,shade; varying vec3 vW;
+        ${deckGLSL}
+        #include <fog_pars_fragment>
+        void main(){
+          vec2 p=vW.xz; float dist=length(cameraPosition-vW);
+          float big=deckNoise(p);
+          // Billows: two drifting octaves of the cloud texture, fading out with distance (no shimmer).
+          float fd=1.-smoothstep(4000.,22000.,dist);
+          vec2 u1=p/2600.+vec2(time*.0009,0.), u2=p/780.-vec2(0.,time*.0014);
+          float b1=texture2D(map,u1).a, b2=above>.5?texture2D(map,u2).a:.5;   // underside: one octave is enough
+          float n=big+((b1-.5)*.42+(b2-.5)*.2)*fd;
+          float dens=smoothstep(th-.16,th+.16,n);
+          float alpha=smoothstep(.3,.7,dens); if(alpha<.03) discard;
+          vec3 col;
+          if(above>.5){
+            // Tops: fake relief from the billow gradient, lit by the sun; thin edges a little greyer.
+            // Billow relief from both octaves, plus broad swells from the big noise: lit domes facing the
+            // sun, shaded troughs between them, so a solid deck reads as rolling cloud tops, not a sheet.
+            float e=.015; float gx=texture2D(map,u1+vec2(e,0.)).a-b1, gz=texture2D(map,u1+vec2(0.,e)).a-b1;
+            float hx=texture2D(map,u2+vec2(e*2.,0.)).a-b2, hz=texture2D(map,u2+vec2(0.,e*2.)).a-b2;
+            vec3 nrm=normalize(vec3(-(gx*9.+hx*4.)*fd,1.,-(gz*9.+hz*4.)*fd));
+            float l=clamp(.5+.72*dot(nrm,sunDir),0.,1.2);
+            float swell=smoothstep(-.5,.6,big+(b1-.5)*.5);
+            col=mix(shade,lit,l)*(.8+.2*swell)*mix(.84,1.,dens);
+            vec3 v=normalize(vW-cameraPosition); col+=lit*pow(max(dot(v,sunDir),0.),8.)*.25;
+          } else {
+            // Underside: thicker cloud is darker; thin edges glow with light coming through.
+            col=mix(lit*.92,shade*.62,smoothstep(.35,1.,dens)*(.6+.4*b1));
+          }
+          gl_FragColor=vec4(col,alpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+          #include <fog_fragment>
+        }`
+    })
+    const m = new T.Mesh(new T.PlaneGeometry(2 * R, 2 * R, 1, 1).rotateX(-PI / 2), mat)
+    m.frustumCulled = false; m.renderOrder = -1   // before the terrain: covered pixels skip its shading
+    return m
+  }
+  let deck = null
+
   function makeClouds(cover, quality) {
     const nClouds = floor([16, 28, 44, 64][quality] * (.35 + cover * 1.3))
     const per = [7, 10, 13, 16][quality]
@@ -648,6 +713,9 @@ const World = (() => {
     // Lighting for smoke trails: same sunlit / shadow colours as the clouds.
     state.smokeLight = { sunDir: sunDir.clone(), lit: cu.lit.value.clone(), shade: cu.shade.value.clone() }
     trees = makeTrees(quality); if (trees) scene.add(trees)
+    deck = makeDeck(); scene.add(deck)
+    { const du = deck.material.uniforms; state.deckTh = deckTh(wx.clouds); du.th.value = state.deckTh; du.sunDir.value.copy(sunDir); du.lit.value.copy(cu.lit.value); du.shade.value.copy(cu.shade.value)
+      state.fogD = scene.fog.density; state.fogC = scene.fog.color.clone(); state.murkC = cu.shade.value.clone().lerp(cu.lit.value, .55); su.murkCol.value.copy(state.murkC) }
 
     // Wind: constant direction with gusts (turbulence) scaled by weather.
     const wdir = rand(0, TAU)
@@ -663,6 +731,19 @@ const World = (() => {
     sky.material.uniforms.time.value += dt
     if (water) { water.position.set(camPos.x, 0, camPos.z); water.material.uniforms.time.value += dt }
     clouds.material.uniforms.center.value.copy(camPos)
+    if (deck) {
+      const above = camPos.y > (DECK.base + DECK.top) / 2, du = deck.material.uniforms
+      deck.position.set(camPos.x, above ? DECK.top : DECK.base, camPos.z); du.above.value = above ? 1 : 0; du.time.value += dt
+      deck.renderOrder = above ? -1 : 1   // above: hides the land early; below: drawn after it, so hills hide it
+      // Inside the layer: white-out fog over everything (sky included) where the cloud is.
+      const inside = deckDensity(camPos.x, camPos.z) * smooth(DECK.base - 80, DECK.base + 60, camPos.y) * (1 - smooth(DECK.top - 60, DECK.top + 80, camPos.y))
+      scene.fog.density = state.fogD + inside * .0045
+      scene.fog.color.copy(state.fogC).lerp(state.murkC, inside); scene.background = scene.fog.color
+      sky.material.uniforms.murk.value = inside; if (water) water.material.uniforms.skyCol.value.copy(scene.fog.color)
+      // Above a solid deck nothing below can show: skip the land, sea, trees and low clouds entirely.
+      const hide = state.deckTh < -5 && camPos.y > DECK.top + 40
+      terrain.visible = !hide; clouds.visible = !hide; if (trees) trees.visible = !hide; if (water) water.visible = !hide
+    }
     updateTrees(camPos)
     if (sun.castShadow) {
       sun.position.copy(focus).addScaledVector(state.sunDir, 300); sun.target.position.copy(focus)
@@ -682,10 +763,10 @@ const World = (() => {
 
   function clear() {
     if (trees) { scene.remove(trees); trees.userData.dispose() }
-    for (const o of [terrain, sky, water, clouds, sun, hemi]) if (o) { scene.remove(o); o.traverse(c => { if (c.isMesh) { c.geometry.dispose(); c.material.dispose() } }) }
+    for (const o of [terrain, sky, water, clouds, deck, sun, hemi]) if (o) { scene.remove(o); o.traverse(c => { if (c.isMesh) { c.geometry.dispose(); c.material.dispose() } }) }
     if (sun) scene.remove(sun.target)
     if (sunGlow) scene.remove(sunGlow)
-    terrain = sky = water = clouds = trees = null
+    terrain = sky = water = clouds = trees = deck = null
   }
 
   const surfaceAt = (x, z) => { const h = heightAt(x, z); return mapIndex === 2 ? max(h, 0) : h }

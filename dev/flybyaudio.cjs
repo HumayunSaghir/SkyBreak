@@ -8,7 +8,7 @@ const { chromium } = require('playwright'), path = require('path'), { pathToFile
     const orig = AudioNode.prototype.connect
     AudioNode.prototype.connect = function (dst, ...r) { if (dst instanceof AudioDestinationNode) { const c = this.context; if (!c.__an) { c.__an = c.createAnalyser(); c.__an.fftSize = 4096; orig.call(c.__an, dst) } return orig.call(this, c.__an, ...r) } return orig.call(this, dst, ...r) }
   })
-  await p.goto(pathToFileURL(path.join(__dirname, '..', 'build', 'index.html')).href)
+  await p.goto(pathToFileURL(process.env.BUILD || path.join(__dirname, '..', 'build', 'index.html')).href)
   await p.waitForFunction(() => !document.querySelector('#menu').hidden, null, { timeout: 30000 })
   await p.mouse.click(10, 10)
   await p.evaluate(() => Game.start({ aircraft: 'f16c', mode: 'free', map: 0, time: 1, weather: 0, assisted: true, difficulty: 1 }))

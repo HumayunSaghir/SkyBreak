@@ -231,6 +231,7 @@ const Game = (() => {
     const spec = AIRCRAFT_BY_ID[opts.aircraft]
     const quality = save.quality
     World.build(scene, opts.map, opts.time, opts.weather, quality)
+    if (Sound.setTerrain) Sound.setTerrain(opts.map)   // echo: rolling in mountains, short over the sea
     const elev = opts.map === 2 ? 4 : 0
     Base.build(scene, opts.time === 3, elev, World.state.sunDir)
     Effects.init(scene, quality); Weapons.init(scene)
@@ -996,6 +997,7 @@ const Game = (() => {
         Base.update(camera.position)
         Sound.listener(camera)
         Sound.update(dt, S.player, S.view, state === 'flying' && !S.player.crashed ? warnings(S.player) : {})
+        if (S.view !== 'cockpit' && Sound.thunder > .05) S.cam.shake = max(S.cam.shake, Sound.thunder * .22)   // a close pass shakes the air
         t0 = tk('world+sound', t0)
         renderer.render(scene, camera)
         t0 = tk('render', t0)

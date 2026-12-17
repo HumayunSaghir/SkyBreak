@@ -13,7 +13,7 @@ const thr = +(process.argv[2] || 1), name = process.argv[3] || 'ab', ac = proces
       return orig.call(this, dst, ...r)
     }
   }, process.env.X || '')
-  await p.goto(pathToFileURL(path.join(__dirname, '..', 'build', 'index.html')).href)
+  await p.goto(pathToFileURL(process.env.BUILD || path.join(__dirname, '..', 'build', 'index.html')).href)
   await p.waitForFunction(() => !document.querySelector('#menu').hidden, null, { timeout: 30000 }); await p.mouse.click(10, 10)
   await p.evaluate(ac => Game.start({ aircraft: ac, mode: 'free', map: 0, time: 1, weather: 0, assisted: true, difficulty: 1 }), ac)
   await p.waitForFunction(() => Game.session && Game.state === 'flying' && !document.querySelector('#cover').classList.contains('on'), null, { timeout: 60000 })

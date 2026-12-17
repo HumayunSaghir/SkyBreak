@@ -103,14 +103,53 @@ const Sound = (() => {
     // Directivity relative to the source's nose.
     const fwd = src.axis(FWD, _v2), cosA = -fwd.dot(rel) / d
     const tailAng = acos(clamp(-cosA, -1, 1))
-    const aft = .32 + .68 * exp(-pow((tailAng - .65) / .7, 2)), front = .35 + .65 * pow(max(0, cosA), 2)
+    // Measured fighter-jet directivity: jet mixing noise (the roar) peaks ~125-150 deg from the nose and is
+    // ~18 dB weaker straight ahead; ahead of the jet you mostly hear the inlet whine and shock hiss.
+    // 'peak' is the narrow thunder lobe (~140 deg) that arrives just after the jet has gone by.
+    const aft = .12 + .88 * exp(-pow((tailAng - .7) / .75, 2)), front = .35 + .65 * pow(max(0, cosA), 2)
+    const peak = exp(-pow((tailAng - .72) / .42, 2)), shock = .3 + .7 * smooth(-.5, .7, cosA)
     node.aftK = aft
+    // Atmospheric turbulence: the level wavers (two random drifts, ~0.4 and ~3 Hz), more with distance.
+    // This is the 'rolling' of a jet heard from afar and of the rumble after a pass.
+    const sq = Math.sqrt(max(dt, 1e-3))
+    node.tu1 = clamp((node.tu1 || 0) * exp(-dt * 2.5) + (Math.random() - .5) * sq * 3.2, -1.6, 1.6)
+    node.tu2 = clamp((node.tu2 || 0) * exp(-dt * 18) + (Math.random() - .5) * sq * 7, -1.6, 1.6)
+    const turb = exp((node.tu1 + .45 * node.tu2) * .42 * smooth(120, 2500, d))
     P(node.absorb.frequency, clamp(19000 / (1 + d / 900), 700, 19000), .05)
     // Supersonic approach: no sound reaches the listener until the shock passes.
     const silent = 1 - smooth(.93, 1.02, -node.vr / SOUND)
     if (src.mach > 1.02 && node.vr < -50) node.boomArmed = true
     if (node.boomArmed && node.vr > 0) { node.boomArmed = false; if (d < 6000) fx.boom(d, src.spec.length / 15) }
-    return { d, aft, front, silent }
+    return { d, aft, front, peak, shock, turb, silent }
+  }
+
+  // Soft clipper: drives the sub-bass roar into harmonics a phone or laptop speaker can reproduce,
+  // so the thunder is felt even where 40-80 Hz is inaudible.
+  let shaperCurve = null
+  function shaper() {
+    if (!shaperCurve) { shaperCurve = new Float32Array(1024); for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; shaperCurve[i] = Math.tanh(x * 3.2) / Math.tanh(3.2) } }
+    const w = ctx.createWaveShaper(); w.curve = shaperCurve; w.oversample = '2x'; return w
+  }
+  // Echo of the surroundings: a decaying tail plus rolls (reflections off hills arriving late and
+  // smeared). Long and rolling in mountains and canyons, short over open sea.
+  function makeIR(tau, rolls, len) {
+    const n = Math.floor(ctx.sampleRate * len), ir = ctx.createBuffer(2, n, ctx.sampleRate)
+    const bumps = []; for (let k = 0; k < rolls; k++) bumps.push([.35 + Math.random() * (len * .55), .12 + Math.random() * .35, .5 + Math.random() * .9])
+    for (let c = 0; c < 2; c++) {
+      const d = ir.getChannelData(c); let lp = 0
+      for (let i = 0; i < n; i++) {
+        const t = i / ctx.sampleRate; lp += (Math.random() * 2 - 1 - lp) * .15
+        let env = Math.exp(-t / tau) * (t < .08 ? t / .08 : 1)
+        for (const [bt, bw, ba] of bumps) env += ba * Math.exp(-t / (tau * 1.6)) * Math.exp(-pow((t - bt - c * .03) / bw, 2))
+        d[i] = lp * env * .9
+      }
+    }
+    return ir
+  }
+  function setTerrain(map) {
+    if (!ctx || !echo) return
+    const [tau, rolls, len] = [[1.7, 6, 6], [2.1, 8, 7], [.8, 1, 3.5], [1.3, 3, 5]][map] || [1.2, 3, 5]
+    echo.buffer = makeIR(tau, rolls, len)
   }
 
   function init() {
@@ -142,8 +181,13 @@ const Sound = (() => {
     chain(e.absorb, e.delay, e.pan, e.ext, e.out)
     e.echo = gain(0); e.delay.connect(e.echo); e.echo.connect(echoIn)
     addReflection(e, e.ext)
-    // Exhaust crackle heard outside, behind the jet (shock-associated noise).
-    e.crkX = gain(0); e.crkXF = filter('bandpass', 1600, .5); chain(crackle, e.crkXF, e.crkX, e.gA)
+    // Thunder: deep roar driven into harmonics, plus the tearing crackle, both in the narrow lobe
+    // behind the jet (gT), so they burst in just after it passes. Shock hiss (gS) radiates forward.
+    e.gT = gain(0); e.gT.connect(e.absorb); e.gS = gain(0); e.gS.connect(e.absorb)
+    e.thF = filter('lowpass', 110, .8); e.thD = gain(0); e.thO = filter('lowpass', 900, .5); e.th = gain(0)
+    chain(brown, e.thF, e.thD, shaper(), e.thO, e.th, e.gT)
+    e.crkX = gain(0); e.crkXF = filter('bandpass', 1600, .5); chain(crackle, e.crkXF, e.crkX, e.gT)
+    e.bbF = filter('bandpass', 2200, 1.1); e.bb = gain(0); chain(white, e.bbF, e.bb, e.gS)
     e.airExt = gain(0); e.airExt.connect(e.absorb)
     e.lastD = null; e.vr = 0; e.boomArmed = false
     // Combustion roar: deep, broadband.
@@ -302,14 +346,19 @@ const Sound = (() => {
     if (camRef) {
       const snap = view !== lastView; lastView = view
       const pr = propagate(eng, a, camRef, dt, snap); eng.camD = pr.d
-      const ext = inCockpit ? 0 : 1.7 * pr.silent
+      const ext = inCockpit ? 0 : 1.7 * pr.silent * pr.turb
       if (snap || camJump) { eng.ext.gain.cancelScheduledValues(t); eng.ext.gain.setValueAtTime(0, t); eng.ext.gain.setTargetAtTime(ext, t + .05, .08) }
       else P(eng.ext.gain, ext, .05)
       P(eng.cock.gain, inCockpit ? 1 : 0, .05); P(eng.windC.gain, inCockpit ? 1 : 0, .05)
-      P(eng.gF.gain, pr.front, .05); P(eng.gA.gain, pr.aft, .05)
-      P(eng.crkX.gain, inCockpit ? 0 : (smooth(.9, 1, a.rpm) * .12 + a.ab * .3) * pr.silent, .05)
+      P(eng.gF.gain, pr.front, .05); P(eng.gA.gain, pr.aft, .05); P(eng.gT.gain, pr.peak, .05); P(eng.gS.gain, pr.shock, .05)
+      const nT = clamp((a.rpm - .6) / .4, 0, 1)
+      P(eng.thD.gain, 2.2 + 2.5 * nT + 3 * a.ab, .1)
+      P(eng.th.gain, inCockpit ? 0 : (.12 + .5 * nT * nT + .55 * a.ab) * pr.silent, .05)
+      P(eng.crkX.gain, inCockpit ? 0 : (smooth(.85, 1, a.rpm) * .2 + a.ab * .45) * pr.silent, .05)
+      P(eng.bb.gain, inCockpit ? 0 : (.05 * nT * nT + .08 * a.ab) * pr.silent, .05)
+      noteThunder(pr, (.3 + .7 * nT * nT + .6 * a.ab) * (inCockpit ? 0 : 1))
       P(eng.airExt.gain, inCockpit ? 0 : .5, .05)
-      P(eng.echo.gain, inCockpit ? 0 : .09 * echoLevel(pr.d) * pr.silent * (.4 + .6 * pr.aft), .25)
+      P(eng.echo.gain, inCockpit ? 0 : .16 * echoLevel(pr.d) * pr.silent * (.25 + .75 * pr.aft), .25)
     }
     const rpm = a.rpm, n = clamp((rpm - .6) / .4, 0, 1), V = a.tas, q = a.qdyn, ab = a.ab
     const tone = a.spec.tone || 1
@@ -379,6 +428,8 @@ const Sound = (() => {
       chain(s.aftSrc, s.f, s.g, s.gA); chain(s.abSrc, s.abF, s.abG, s.gA); chain(s.wo, s.wg, s.gF)
       s.absorb = filter('lowpass', 18000, .5); s.delay = ctx.createDelay(MAXD); s.pan = makePanner(110); s.out = gain(1)
       s.gA.connect(s.absorb); s.gF.connect(s.absorb); chain(s.absorb, s.delay, s.pan, s.out, master)
+      s.gT = gain(0); s.gT.connect(s.absorb); s.thF = filter('lowpass', 110, .8); s.thD = gain(3); s.thO = filter('lowpass', 900, .5); s.th = gain(0)
+      chain(s.abSrc, s.thF, s.thD, shaper(), s.thO, s.th, s.gT)
       addReflection(s, s.out)
       s.echo = gain(0); s.delay.connect(s.echo); s.echo.connect(echoIn)
       enemies.set(id, s)
@@ -389,8 +440,17 @@ const Sound = (() => {
     P(s.abG.gain, a.crashed ? 0 : 2.2 * a.ab * pr.silent)
     s.wo.frequency.setTargetAtTime(1150 + 2600 * a.rpm, ctx.currentTime, .05)
     P(s.wg.gain, a.crashed ? 0 : .05 * pr.silent)
-    P(s.gA.gain, pr.aft); P(s.gF.gain, pr.front)
-    P(s.echo.gain, a.crashed ? 0 : .07 * echoLevel(pr.d) * pr.silent, .25)
+    P(s.gA.gain, pr.aft); P(s.gF.gain, pr.front); P(s.gT.gain, pr.peak); P(s.out.gain, pr.turb)
+    const nT = clamp((a.rpm - .6) / .4, 0, 1)
+    P(s.thD.gain, 2.5 + 2.5 * nT + 3 * a.ab, .1); P(s.th.gain, a.crashed ? 0 : (.15 + .6 * nT * nT + .6 * a.ab) * pr.silent, .05)
+    if (!a.crashed) noteThunder(pr, .3 + .7 * nT * nT + .6 * a.ab)
+    P(s.echo.gain, a.crashed ? 0 : .13 * echoLevel(pr.d) * pr.silent * (.25 + .75 * pr.aft), .25)
+  }
+  // How hard the loudest jet's thunder is hitting the listener right now (0..1), for camera shake.
+  let thunderLvl = 0, thunderT = 0
+  function noteThunder(pr, power) {
+    const t = ctx.currentTime; if (t - thunderT > .05) { thunderLvl *= exp(-(t - thunderT) * 4); thunderT = t }
+    thunderLvl = max(thunderLvl, clamp(power * pr.peak * pr.silent * (1 - pr.d / 450), 0, 1))
   }
   function removeEnemy(id) {
     const s = enemies.get(id); if (!s) return
@@ -423,5 +483,5 @@ const Sound = (() => {
   function suspend() { if (ctx) ctx.suspend() }
   function resume() { if (ctx && !muted) ctx.resume() }
 
-  return { get _eng() { return eng }, init, fade, buildEngine, stopEngine, update, startGun, stopGun, fx, enemy, removeEnemy, listener, silence, setVolume, setMuted, suspend, resume, get ctx() { return ctx }, get muted() { return muted } }
+  return { get thunder() { return ctx && ctx.currentTime - thunderT < .3 ? thunderLvl : 0 }, setTerrain, get _eng() { return eng }, init, fade, buildEngine, stopEngine, update, startGun, stopGun, fx, enemy, removeEnemy, listener, silence, setVolume, setMuted, suspend, resume, get ctx() { return ctx }, get muted() { return muted } }
 })()
