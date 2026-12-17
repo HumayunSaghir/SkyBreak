@@ -311,21 +311,24 @@ const Game = (() => {
   // compiles its materials' shaders, which froze the game for 0.2-1 s per type (2.3 s for three)
   // the moment a stage's bandits appeared. Stage 1 is prepared behind the loading screen; later
   // stages one mesh per frame during the quiet gap after the previous stage is cleared.
+  // The work is a queue of small jobs, at most one heavy job per frame, spread over the quiet gap
+  // between stages: load one jet's file, build its model, compile its shaders, upload its textures
+  // one per frame, then upload each mesh's geometry with its first draw one mesh per frame. Doing a
+  // whole roster at once (several builds plus every upload in one frame) froze the game 0.1-0.3 s.
   function prepareRoster(roster) {
-    S.prepared = S.prepared || []; S.prepQ = S.prepQ || []
-    for (const sp of roster) Models.ensure(sp.id).then(() => {
-      if (!S || (S.mode !== 'combat' && S.mode !== 'school')) return
-      const model = Models.build(sp, { number: String(10 + floor(Math.random() * 80)) })
-      S.prepared.push({ id: sp.id, model, ready: false })
-      const entry = S.prepared.at(-1)
-      model.traverse(o => { if (o.isMesh) S.prepQ.push(o) })
-      S.prepQ.push(entry)   // marker: this model is fully compiled
-    })
+    S.prepared = S.prepared || []; S.prepJobs = S.prepJobs || []
+    for (const sp of roster) S.prepJobs.push({ k: 'load', sp })
   }
-  // Draw a prepared model once, in front of the camera with culling off, clipped to a single screen
-  // pixel (the next frame overwrites it), so its geometry buffers and textures are uploaded and the
-  // exact on-screen shader variants (and shadow shaders) are built before it spawns. An off-screen
-  // target would build different variants (no tone mapping, linear output).
+  const WARM_LAYER = 31
+  // First draw of one mesh only (its geometry buffers and textures are uploaded), clipped to one pixel.
+  function warmMesh(mesh, model) {
+    const fwd = new V3(0, 0, -1).applyQuaternion(camera.quaternion)
+    model.position.copy(camera.position).addScaledVector(fwd, 60); model.updateMatrixWorld(true); scene.add(model)
+    const lights = []; scene.traverse(o => { if (o.isLight) { lights.push(o); o.layers.enable(WARM_LAYER) } })
+    const cull = mesh.frustumCulled; mesh.frustumCulled = false; mesh.layers.enable(WARM_LAYER); camera.layers.set(WARM_LAYER)
+    try { renderer.setScissor(0, 0, 1, 1); renderer.setScissorTest(true); renderer.render(scene, camera) } catch (e) { }
+    finally { renderer.setScissorTest(false); camera.layers.set(0); mesh.layers.disable(WARM_LAYER); mesh.frustumCulled = cull; for (const l of lights) l.layers.disable(WARM_LAYER); scene.remove(model); model.position.set(0, 0, 0) }
+  }
   function warmModel(model) {
     const fwd = new V3(0, 0, -1).applyQuaternion(camera.quaternion), culled = []
     model.position.copy(camera.position).addScaledVector(fwd, 60); scene.add(model)
@@ -334,26 +337,43 @@ const Game = (() => {
     for (const o of culled) o.frustumCulled = true
     scene.remove(model); model.position.set(0, 0, 0)
   }
+  const TEX_KEYS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap']
   function prepareStep() {
-    if (!S.prepQ || !S.prepQ.length || S.prepBusy) return
-    // Drivers with parallel shader compilation (e.g. Chrome on macOS) compile a whole model in the
-    // background without blocking; elsewhere one mesh per frame keeps each hitch short.
-    if (renderer.compileAsync && renderer.extensions.has('KHR_parallel_shader_compile')) {
-      const i = S.prepQ.findIndex(o => !o.isMesh); if (i < 0) return
-      const meshes = S.prepQ.splice(0, i), entry = S.prepQ.shift(), grp = new T.Group(); S.prepBusy = true
-      grp.add(entry.model)
-      renderer.compileAsync(grp, camera, scene).catch(() => { }).then(() => { grp.remove(entry.model); if (S) { S.prepBusy = false; warmModel(entry.model); entry.ready = true } })
+    const J = S.prepJobs
+    if (!J || !J.length || S.prepBusy) return
+    if (S.prepWait > 0) { S.prepWait--; return }
+    const job = J[0]
+    if (job.k === 'load') {
+      if (Models.ready(job.sp.id) || job.loaded) { J[0] = { k: 'build', sp: job.sp }; S.prepWait = 2; return }
+      if (!job.started) { job.started = true; Models.ensure(job.sp.id).then(() => { job.loaded = true }, () => { job.loaded = true }) }
       return
     }
-    const t0 = performance.now()
-    while (S.prepQ.length && performance.now() - t0 < 6) {
-      const o = S.prepQ.shift()
-      if (!o.isMesh) { warmModel(o.model); o.ready = true; break }
-      try {
-        renderer.compile(o, camera, scene)
-        for (const m of [].concat(o.material)) for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap']) if (m[k]) renderer.initTexture(m[k])
-      } catch (e) { }
+    if (job.k === 'build') {
+      J.shift()
+      if (!S || (S.mode !== 'combat' && S.mode !== 'school')) return
+      const model = Models.build(job.sp, { number: String(10 + floor(Math.random() * 80)) })
+      const entry = { id: job.sp.id, model, ready: false }; S.prepared.push(entry)
+      const meshes = [], texs = new Set()
+      model.traverse(o => { if (o.isMesh) { meshes.push(o); for (const m of [].concat(o.material)) for (const k of TEX_KEYS) if (m[k]) texs.add(m[k]) } })
+      J.unshift({ k: 'compile', entry, meshes }, ...[...texs].map(t => ({ k: 'tex', t })), ...meshes.map(m => ({ k: 'mesh', m, entry })), { k: 'done', entry })
+      S.prepWait = 3; return
     }
+    if (job.k === 'compile') {
+      J.shift()
+      if (renderer.compileAsync && renderer.extensions.has('KHR_parallel_shader_compile')) {
+        // Shaders compile in the background; only the final link check costs the main thread.
+        const grp = new T.Group(); grp.add(job.entry.model); S.prepBusy = true
+        renderer.compileAsync(grp, camera, scene).catch(() => { }).then(() => { grp.remove(job.entry.model); if (S) S.prepBusy = false })
+      } else {
+        // One mesh's shaders per frame (a few ms each).
+        const rest = job.meshes.slice(1); try { renderer.compile(job.meshes[0], camera, scene) } catch (e) { }
+        if (rest.length) J.unshift({ k: 'compile', entry: job.entry, meshes: rest })
+      }
+      return
+    }
+    if (job.k === 'tex') { J.shift(); try { renderer.initTexture(job.t) } catch (e) { } S.prepWait = 1; return }
+    if (job.k === 'mesh') { J.shift(); warmMesh(job.m, job.entry.model); return }
+    if (job.k === 'done') { J.shift(); job.entry.ready = true; return }
   }
   function takePrepared(id) {
     const i = (S.prepared || []).findIndex(p => p.id === id && p.ready)
@@ -394,7 +414,7 @@ const Game = (() => {
     } else if (S.stageState === 'announce') {
       S.stageTimer -= dt
       // Wait for the models to finish loading (up to 10 s extra) so bandits arrive fully detailed.
-      if (S.stageTimer <= 0 && ((S.queue.every(sp => Models.ready(sp.id)) && !(S.prepQ && S.prepQ.length)) || S.stageTimer < -10)) {
+      if (S.stageTimer <= 0 && ((S.queue.every(sp => Models.ready(sp.id)) && !(S.prepJobs && S.prepJobs.length)) || S.stageTimer < -10)) {
         S.stageState = 'fight'
         HUD.message('Bandits ahead — engage!', '#ffc24a', 4); Sound.fx.beep(900, .15)
       }
@@ -734,7 +754,7 @@ const Game = (() => {
     // After completion the message stays a few seconds, then the lesson box goes away.
     if (S.tutDoneT > 0) { S.tutDoneT -= S.dtLast || 0; if (S.tutDoneT <= 0) $('#tutorial').hidden = true }
     if (S.tutorial < 0 || S.tutorial >= LESSON.length) return
-    if (S.prepQ && S.prepQ.length) prepareStep()
+    if (S.prepJobs && S.prepJobs.length) prepareStep()
     const [text, touch, check, start] = LESSON[S.tutorial], a = S.player
     if (!S.tutStep || S.tutStep.i !== S.tutorial) { S.tutStep = { i: S.tutorial, t: 0 }; if (start) start(a, S.tutStep) }
     const st = S.tutStep; st.t += S.dtLast || 0

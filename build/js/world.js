@@ -454,53 +454,76 @@ const World = (() => {
   // into sunshine over a sea of cloud tops. Coverage follows the weather (Clear: broken with big gaps,
   // Overcast: solid). Drawn before the terrain with depth writes, so every covered pixel skips the
   // terrain shading behind it; above a solid deck the land is not drawn at all.
-  const DECK = { base: 3200, top: 3700 }
-  // Large-scale coverage noise, identical in JS and GLSL (the CPU needs it for the in-cloud fog).
+  // The deck is real relief, not a sheet: a grid whose height follows the cloud's thickness, so tops
+  // rise into rolling domes, edges curve down into the gaps and the underside sags where it is thick.
+  // Heights come from the same noise in JS and GLSL, so the in-cloud fog matches what is drawn.
+  const DECK = { mid: 3420, base: 3150, top: 3900 }
   function deckNoise(x, z) {
     let n = 0, a = .5, px = x / 6500, pz = z / 6500
     for (let i = 0; i < 4; i++) { n += a * sin(px + 1.3 * i) * sin(pz * 1.17 + .7 * i); const qx = px * .8 - pz * .6 + 3.1, qz = px * .6 + pz * .8 - 1.7; px = qx * 2.03; pz = qz * 2.03; a *= .5 }
     return n
   }
-  const deckGLSL = `float deckNoise(vec2 p){ float n=0.,a=.5; p/=6500.; for(int i=0;i<4;i++){ float fi=float(i); n+=a*sin(p.x+1.3*fi)*sin(p.y*1.17+.7*fi); p=vec2(p.x*.8-p.y*.6+3.1,p.x*.6+p.y*.8-1.7)*2.03; a*=.5; } return n; }`
+  // Medium swells (~1.5 km): the domes on top of the deck.
+  function deckSwell(x, z) {
+    let n = 0, a = .55, px = x / 1500 + 7.3, pz = z / 1500 - 2.9
+    for (let i = 0; i < 3; i++) { n += a * sin(px + 2.1 * i) * sin(pz * 1.21 + 1.4 * i); const qx = px * .6 - pz * .8 + 1.9, qz = px * .8 + pz * .6 + .4; px = qx * 1.97; pz = qz * 1.97; a *= .5 }
+    return n * .5 + .5
+  }
+  const deckGLSL = `float deckNoise(vec2 p){ float n=0.,a=.5; p/=6500.; for(int i=0;i<4;i++){ float fi=float(i); n+=a*sin(p.x+1.3*fi)*sin(p.y*1.17+.7*fi); p=vec2(p.x*.8-p.y*.6+3.1,p.x*.6+p.y*.8-1.7)*2.03; a*=.5; } return n; }
+    float deckSwell(vec2 p){ float n=0.,a=.55; p=p/1500.+vec2(7.3,-2.9); for(int i=0;i<3;i++){ float fi=float(i); n+=a*sin(p.x+2.1*fi)*sin(p.y*1.21+1.4*fi); p=vec2(p.x*.6-p.y*.8+1.9,p.x*.8+p.y*.6+.4)*1.97; a*=.5; } return n*.5+.5; }
+    float deckThick(float n,float th){ return clamp((n-th)/.32,0.,1.); }
+    float deckTopY(vec2 p,float th){ float t=deckThick(deckNoise(p),th); float sw=deckSwell(p); return ${DECK.mid.toFixed(1)}+(50.+400.*t*t*(3.-2.*t))*(.3+.7*sw*sw); }
+    float deckBaseY(vec2 p,float th){ float t=deckThick(deckNoise(p),th); return ${DECK.mid.toFixed(1)}-(30.+230.*t)*(.65+.35*deckSwell(p*1.7)); }`
   const deckTh = cover => cover >= .85 ? -9 : .32 - cover * .95   // Clear: broken, Scattered: mostly closed, Overcast: solid
+  const deckThick = n => clamp((n - state.deckTh) / .32, 0, 1)
+  function deckTopY(x, z) { const t = deckThick(deckNoise(x, z)), sw = deckSwell(x, z); return DECK.mid + (50 + 400 * t * t * (3 - 2 * t)) * (.3 + .7 * sw * sw) }
+  function deckBaseY(x, z) { const t = deckThick(deckNoise(x, z)); return DECK.mid - (30 + 230 * t) * (.65 + .35 * deckSwell(x * 1.7, z * 1.7)) }
   function deckDensity(x, z) { return smooth(state.deckTh - .1, state.deckTh + .1, deckNoise(x, z)) }
+  const DECK_N = 176, DECK_CELL = 320
   function makeDeck() {
     const mat = new T.ShaderMaterial({
       fog: true, side: T.DoubleSide, alphaToCoverage: true,
       uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { map: { value: cloudTex }, th: { value: 0 }, above: { value: 1 }, sunDir: { value: new V3() }, lit: { value: new T.Color() }, shade: { value: new T.Color() }, time: { value: 0 } }]),
-      vertexShader: `varying vec3 vW;
-        #include <fog_pars_vertex>
-        void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vec4 mvPosition=viewMatrix*w; gl_Position=projectionMatrix*mvPosition;
-        #include <fog_vertex>
-        }`,
-      fragmentShader: `uniform sampler2D map; uniform float th,above,time; uniform vec3 sunDir,lit,shade; varying vec3 vW;
+      vertexShader: `uniform float th,above; varying vec3 vW,vN; varying float vBig,vT,vH;
         ${deckGLSL}
+        #include <fog_pars_vertex>
+        void main(){
+          vec4 w=modelMatrix*vec4(position,1.); vec2 p=w.xz;
+          float big=deckNoise(p); vBig=big; float t=deckThick(big,th); vT=t;
+          // Height from thickness x swell; the normal follows the swell (the main relief), so only the
+          // cheap swell noise is evaluated again for it.
+          float y, yx, yz, e=80.;
+          if(above>.5){ float a=50.+400.*t*t*(3.-2.*t); float s0=deckSwell(p), s1=deckSwell(p+vec2(e,0.)), s2=deckSwell(p+vec2(0.,e));
+            y=${DECK.mid.toFixed(1)}+a*(.3+.7*s0*s0); yx=${DECK.mid.toFixed(1)}+a*(.3+.7*s1*s1); yz=${DECK.mid.toFixed(1)}+a*(.3+.7*s2*s2); }
+          else { float a=30.+230.*t; y=${DECK.mid.toFixed(1)}-a*(.65+.35*deckSwell(p*1.7)); yx=y; yz=y; }
+          vN=normalize(vec3(y-yx,e,y-yz));
+          w.y=y; vW=w.xyz; vH=clamp((y-${DECK.mid.toFixed(1)})/450.,0.,1.);
+          vec4 mvPosition=viewMatrix*w; gl_Position=projectionMatrix*mvPosition;
+          #include <fog_vertex>
+        }`,
+      fragmentShader: `uniform sampler2D map; uniform float th,above,time; uniform vec3 sunDir,lit,shade; varying vec3 vW,vN; varying float vBig,vT,vH;
         #include <fog_pars_fragment>
         void main(){
           vec2 p=vW.xz; float dist=length(cameraPosition-vW);
-          float big=deckNoise(p);
-          // Billows: two drifting octaves of the cloud texture, fading out with distance (no shimmer).
           float fd=1.-smoothstep(4000.,22000.,dist);
           vec2 u1=p/2600.+vec2(time*.0009,0.), u2=p/780.-vec2(0.,time*.0014);
-          float b1=texture2D(map,u1).a, b2=above>.5?texture2D(map,u2).a:.5;   // underside: one octave is enough
-          float n=big+((b1-.5)*.42+(b2-.5)*.2)*fd;
+          float b1=texture2D(map,u1).a, b2=above>.5?texture2D(map,u2).a:.5;
+          float n=vBig+((b1-.5)*.42+(b2-.5)*.2)*fd;
           float dens=smoothstep(th-.16,th+.16,n);
-          float alpha=smoothstep(.3,.7,dens); if(alpha<.03) discard;
+          float alpha=smoothstep(.25,.85,dens); if(alpha<.03) discard;
           vec3 col;
           if(above>.5){
-            // Tops: fake relief from the billow gradient, lit by the sun; thin edges a little greyer.
-            // Billow relief from both octaves, plus broad swells from the big noise: lit domes facing the
-            // sun, shaded troughs between them, so a solid deck reads as rolling cloud tops, not a sheet.
             float e=.015; float gx=texture2D(map,u1+vec2(e,0.)).a-b1, gz=texture2D(map,u1+vec2(0.,e)).a-b1;
-            float hx=texture2D(map,u2+vec2(e*2.,0.)).a-b2, hz=texture2D(map,u2+vec2(0.,e*2.)).a-b2;
-            vec3 nrm=normalize(vec3(-(gx*9.+hx*4.)*fd,1.,-(gz*9.+hz*4.)*fd));
-            float l=clamp(.5+.72*dot(nrm,sunDir),0.,1.2);
-            float swell=smoothstep(-.5,.6,big+(b1-.5)*.5);
-            col=mix(shade,lit,l)*(.8+.2*swell)*mix(.84,1.,dens);
-            vec3 v=normalize(vW-cameraPosition); col+=lit*pow(max(dot(v,sunDir),0.),8.)*.25;
+            vec3 nrm=normalize(vN+vec3(-gx*7.*fd,0.,-gz*7.*fd));
+            // Wrapped sun light (clouds scatter light round their sides) + sky light from above.
+            // Direct sun on the slopes, cool sky light in the hollows, and height shading: crowns bright,
+            // troughs between domes grey-blue, so the relief reads even under a high sun.
+            float sunL=max(dot(nrm,sunDir),0.), crown=smoothstep(.05,.95,vH+(b1-.5)*.25);
+            float l=clamp(.18+.72*sunL+.28*crown,0.,1.15);
+            col=mix(shade*.9,lit*.95,l)*mix(.78,1.,dens)*mix(.86,1.,vT);
+            vec3 v=normalize(vW-cameraPosition); col+=lit*pow(max(dot(v,sunDir),0.),8.)*.22*(1.-vT*.5);
           } else {
-            // Underside: thicker cloud is darker; thin edges glow with light coming through.
-            col=mix(lit*.92,shade*.62,smoothstep(.35,1.,dens)*(.6+.4*b1));
+            col=mix(lit*.9,shade*.6,smoothstep(.2,1.,vT)*(.6+.4*b1));
           }
           gl_FragColor=vec4(col,alpha);
           #include <tonemapping_fragment>
@@ -508,11 +531,15 @@ const World = (() => {
           #include <fog_fragment>
         }`
     })
-    const m = new T.Mesh(new T.PlaneGeometry(2 * R, 2 * R, 1, 1).rotateX(-PI / 2), mat)
-    m.frustumCulled = false; m.renderOrder = -1   // before the terrain: covered pixels skip its shading
+    // Grid of cells; the outermost ring is stretched to the horizon so the deck has no visible edge.
+    const g = new T.PlaneGeometry(DECK_N * DECK_CELL, DECK_N * DECK_CELL, DECK_N, DECK_N).rotateX(-PI / 2)
+    const pa = g.attributes.position, half = DECK_N * DECK_CELL / 2
+    for (let i = 0; i < pa.count; i++) { const x = pa.getX(i), z = pa.getZ(i); if (abs(x) >= half - 1 || abs(z) >= half - 1) { const k = R * 1.3 / max(abs(x), abs(z)); pa.setX(i, x * k); pa.setZ(i, z * k) } }
+    const m = new T.Mesh(g, mat)
+    m.frustumCulled = false; m.renderOrder = -1
     return m
   }
-  let deck = null
+  let deck = null; const _murk = new T.Color()
 
   function makeClouds(cover, quality) {
     const nClouds = floor([16, 28, 44, 64][quality] * (.35 + cover * 1.3))
@@ -732,16 +759,24 @@ const World = (() => {
     if (water) { water.position.set(camPos.x, 0, camPos.z); water.material.uniforms.time.value += dt }
     clouds.material.uniforms.center.value.copy(camPos)
     if (deck) {
-      const above = camPos.y > (DECK.base + DECK.top) / 2, du = deck.material.uniforms
-      deck.position.set(camPos.x, above ? DECK.top : DECK.base, camPos.z); du.above.value = above ? 1 : 0; du.time.value += dt
-      deck.renderOrder = above ? -1 : 1   // above: hides the land early; below: drawn after it, so hills hide it
-      // Inside the layer: white-out fog over everything (sky included) where the cloud is.
-      const inside = deckDensity(camPos.x, camPos.z) * smooth(DECK.base - 80, DECK.base + 60, camPos.y) * (1 - smooth(DECK.top - 60, DECK.top + 80, camPos.y))
-      scene.fog.density = state.fogD + inside * .0045
-      scene.fog.color.copy(state.fogC).lerp(state.murkC, inside); scene.background = scene.fog.color
-      sky.material.uniforms.murk.value = inside; if (water) water.material.uniforms.skyCol.value.copy(scene.fog.color)
+      const above = camPos.y > DECK.mid, du = deck.material.uniforms
+      // Snapped to whole cells: vertices land where the previous ones were, so the shapes never swim.
+      deck.position.set(Math.round(camPos.x / DECK_CELL) * DECK_CELL, 0, Math.round(camPos.z / DECK_CELL) * DECK_CELL); du.above.value = above ? 1 : 0; du.time.value += dt
+      deck.renderOrder = above ? -1 : -11   // first: above, the land it covers is skipped; below, the sky it covers
+      // Inside the cloud: thick mist, not a white-out. Visibility ~1 km at the core, thinner near the
+      // surfaces, and patchy (denser and thinner puffs drift past); brighter towards the sunlit top.
+      const cx = camPos.x, cz = camPos.z, ty = deckTopY(cx, cz), by = deckBaseY(cx, cz)
+      const depth = min(camPos.y - by, ty - camPos.y)
+      const t0 = state.tCloud = (state.tCloud || 0) + dt
+      const patch = .5 + .5 * sin(cx / 420 + t0 * .35) * sin(cz / 530 - t0 * .27)
+      const inside = deckDensity(cx, cz) * smooth(-30, 160, depth) * (.55 + .45 * patch)
+      scene.fog.density = state.fogD + inside * .0017
+      const up = clamp((camPos.y - by) / max(1, ty - by), 0, 1)
+      _murk.copy(state.murkC).lerp(du.lit.value, up * .5)
+      scene.fog.color.copy(state.fogC).lerp(_murk, min(1, inside * 1.3)); scene.background = scene.fog.color
+      sky.material.uniforms.murk.value = inside * .9; sky.material.uniforms.murkCol.value.copy(_murk); if (water) water.material.uniforms.skyCol.value.copy(scene.fog.color)
       // Above a solid deck nothing below can show: skip the land, sea, trees and low clouds entirely.
-      const hide = state.deckTh < -5 && camPos.y > DECK.top + 40
+      const hide = state.deckTh < -5 && camPos.y > DECK.top + 120
       terrain.visible = !hide; clouds.visible = !hide; if (trees) trees.visible = !hide; if (water) water.visible = !hide
     }
     updateTrees(camPos)
