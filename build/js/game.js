@@ -13,7 +13,18 @@ const Game = (() => {
   const renderer = new T.WebGLRenderer({ canvas, antialias: save.quality > 0, powerPreference: 'high-performance', alpha: true })
   Models.setRenderer(renderer)
   renderer.outputColorSpace = T.SRGBColorSpace
-  renderer.toneMapping = T.ACESFilmicToneMapping
+  // Colour grade: filmic ACES, then vibrance and a soft S-curve in display space
+  // (richer greens, deeper sea, cleaner highlights). Runs inside every shader's tone-mapping step: free.
+  T.ShaderChunk.tonemapping_pars_fragment = T.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }',
+    `vec3 CustomToneMapping( vec3 color ) {
+      vec3 c = ACESFilmicToneMapping( color );
+      float l = dot( c, vec3( .2126, .7152, .0722 ) );
+      float mx = max( c.r, max( c.g, c.b ) ), sat = ( mx - min( c.r, min( c.g, c.b ) ) ) / ( mx + 1e-4 );
+      c = max( mix( vec3( l ), c, 1. + .24 * ( 1. - smoothstep( .15, .7, sat ) ) ), 0. );   // vibrance: lifts muted haze, sea and sky, leaves strong greens alone
+      vec3 p = sqrt( c ); p = mix( p, p * p * ( 3. - 2. * p ), .24 );
+      return clamp( p * p, 0., 1. );
+    }`)
+  renderer.toneMapping = T.CustomToneMapping
   renderer.shadowMap.type = T.PCFShadowMap   // PCF soft sampled the map many times on every lit pixel (~20% of an Ultra frame)
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(62, 1, 1.5, 90000)
   const menuScene = new T.Scene(), menuCam = new T.PerspectiveCamera(30, 1, .5, 600)
@@ -221,7 +232,7 @@ const Game = (() => {
     const quality = save.quality
     World.build(scene, opts.map, opts.time, opts.weather, quality)
     const elev = opts.map === 2 ? 4 : 0
-    Base.build(scene, opts.time === 3, elev)
+    Base.build(scene, opts.time === 3, elev, World.state.sunDir)
     Effects.init(scene, quality); Weapons.init(scene)
     Effects.onBlast = (p, k) => { if (S) { const d = p.distanceTo(camera.position); S.cam.shake = max(S.cam.shake, clamp(k * .8 * (1 - d / (700 * k)), 0, .7)) } }
     renderer.shadowMap.enabled = quality >= 2
@@ -955,6 +966,9 @@ const Game = (() => {
     $('#flight').hidden = true; $('#menu').hidden = false; document.body.className = 'menu'
     HUD.clear(); Portal.gameplay(false)
     renderer.shadowMap.enabled = true
+    renderer.toneMappingExposure = 1
+    // The hangar shows the jets under a neutral daylight sky, whatever the last flight's time of day.
+    Models.setSky({ zenith: '#2e63a3', horizon: '#cfe3f2', ground: '#55584f', sunDir: new T.Vector3(.45, .62, .64).normalize(), sun: '#fff4e2', night: 0, clouds: .3 })
     resize()
   }
 
@@ -977,6 +991,7 @@ const Game = (() => {
       t0 = tk('step', t0)
       if (S) {
         updateCamera(dt)
+        if (window.__camHook) window.__camHook(camera)   // test tools: fixed camera views
         World.update(dt, camera.position, S.player.pos, camera)
         Base.update(camera.position)
         Sound.listener(camera)

@@ -306,24 +306,47 @@ const Models = (() => {
     return (skinCache[key] = t)
   }
 
-  let envMap = null, rendererRef = null, pmremEnv = null
+  let envMap = null, rendererRef = null, pmremEnv = null, pmremRT = null, pmremGen = null
+  let sky = { zenith: '#2e63a3', horizon: '#cfe3f2', ground: '#4f6a3c', sunDir: null, sun: '#fff4e2', night: 0, clouds: .3 }
   function setRenderer(r) { rendererRef = r }
+  // The jets reflect the sky they fly in: zenith, horizon haze, the ground of the map and a bright
+  // sun at its real position. Painted per flight into a small equirect canvas, prefiltered once
+  // (PMREM) into the same render target, so every material keeps its texture and nothing recompiles.
+  function paintSky(g, W, H) {
+    const c = n => new T.Color(n), hz = c(sky.horizon), zn = c(sky.zenith), gd = c(sky.ground)
+    const css = (col, k = 1) => 'rgb(' + [col.r, col.g, col.b].map(v => Math.round(Math.min(1, v * k) * 255)).join(',') + ')'
+    const gr = g.createLinearGradient(0, 0, 0, H)
+    gr.addColorStop(0, css(zn)); gr.addColorStop(.3, css(zn.clone().lerp(hz, .55))); gr.addColorStop(.47, css(hz)); gr.addColorStop(.5, css(hz.clone().lerp(gd, .3), 1.05))
+    gr.addColorStop(.53, css(gd.clone().lerp(hz, .35))); gr.addColorStop(.75, css(gd, .8)); gr.addColorStop(1, css(gd, .55))
+    g.fillStyle = gr; g.fillRect(0, 0, W, H)
+    const n = Math.round(10 + sky.clouds * 40), cl = sky.night ? 'rgba(120,130,150,.18)' : 'rgba(255,255,255,.3)'
+    for (let i = 0; i < n; i++) { g.fillStyle = cl; g.beginPath(); g.ellipse(rng() * W, H * (.16 + rng() * .28), 10 + rng() * 26, 2 + rng() * 5, 0, 0, TAU); g.fill() }
+    if (sky.sunDir) {
+      const d = sky.sunDir, u = Math.atan2(d.z, d.x) / TAU + .5, v = Math.asin(Math.max(-1, Math.min(1, d.y))) / PI + .5
+      const x = u * W, y = (1 - v) * H, sc = c(sky.sun), k = sky.night ? .35 : 1
+      for (const [r, a] of [[W * .16, .35 * k], [W * .05, .75 * k], [W * .014, 1 * k]]) {
+        const rg = g.createRadialGradient(x, y, 0, x, y, r); rg.addColorStop(0, css(sc, 1.3).replace('rgb', 'rgba').replace(')', ',' + a + ')')); rg.addColorStop(1, 'rgba(0,0,0,0)')
+        g.fillStyle = rg; for (const ox of [-W, 0, W]) g.fillRect(x + ox - r, y - r, 2 * r, 2 * r)
+      }
+    }
+  }
   function environment() {
     if (pmremEnv) return pmremEnv
-    if (!envMap) envMap = canvasTexture(512, 256, (g, W, H) => {
-      const gr = g.createLinearGradient(0, 0, 0, H)
-      for (const [x, c] of [[0, '#2a4d78'], [.4, '#9cc0e0'], [.5, '#e9efe9'], [.52, '#7b7a70'], [.75, '#4a4b44'], [1, '#2a2b28']]) gr.addColorStop(x, c)
-      g.fillStyle = gr; g.fillRect(0, 0, W, H)
-      for (let i = 0; i < 40; i++) { g.fillStyle = 'rgba(255,255,255,.25)'; g.beginPath(); g.ellipse(rng() * W, 40 + rng() * 70, 30 + rng() * 60, 6 + rng() * 10, 0, 0, TAU); g.fill() }
-    })
+    if (!envMap) { envMap = canvasTexture(256, 128, paintSky); envMap.wrapT = T.ClampToEdgeWrapping; envMap.anisotropy = 1 }
     envMap.mapping = T.EquirectangularReflectionMapping
     envMap.userData.shared = true
     if (rendererRef) {
-      const pm = new T.PMREMGenerator(rendererRef)
-      pmremEnv = pm.fromEquirectangular(envMap).texture; pmremEnv.userData.shared = true; pm.dispose()
+      pmremGen = new T.PMREMGenerator(rendererRef)
+      pmremRT = pmremGen.fromEquirectangular(envMap); pmremEnv = pmremRT.texture; pmremEnv.userData.shared = true
       return pmremEnv
     }
     return envMap
+  }
+  function setSky(o) {
+    Object.assign(sky, o); environment()
+    if (!envMap) return
+    const cv = envMap.image; paintSky(cv.getContext('2d'), cv.width, cv.height); envMap.needsUpdate = true
+    if (pmremGen && pmremRT) pmremGen.fromEquirectangular(envMap, pmremRT)
   }
 
   // Engraved panel lines, access panels and rivet rows: one shared height map, turned into a
@@ -862,7 +885,7 @@ const Models = (() => {
     const z0 = spec.cgS
     const group = new T.Group(), b = new Builder(), dark = '#26292e', metal = '#73767b', radome = spec.paint[0]
     const env = environment()
-    const painted = new T.MeshStandardMaterial({ map: skin(spec), normalMap: panelNormalMap(), normalScale: new T.Vector2(.45, .45), vertexColors: true, metalness: spec.stealth ? .12 : .18, roughness: spec.stealth ? .66 : .56, envMap: env, envMapIntensity: .7, side: T.DoubleSide })
+    const painted = new T.MeshStandardMaterial({ map: skin(spec), normalMap: panelNormalMap(), normalScale: new T.Vector2(.45, .45), vertexColors: true, metalness: spec.stealth ? .12 : .22, roughness: spec.stealth ? .62 : .46, envMap: env, envMapIntensity: .85, side: T.DoubleSide })
     const parts = { stabs: [], canards: [], fins: [], finMeshes: [], wingMeshes: [], gear: [], wings: [], stores: [], nozzles: [] }
 
     fuselage(b, spec, z0, '#ffffff')
@@ -1084,5 +1107,5 @@ const Models = (() => {
     for (const w of parts.wings) w.rotation.y = -w.userData.side * (c.sweep || 0)
   }
 
-  return { build, animate, ensure, ready, hasModel, missileGeometry, missileMaterial, environment, setRenderer, Builder }
+  return { build, animate, ensure, ready, hasModel, missileGeometry, missileMaterial, environment, setRenderer, setSky, Builder }
 })()

@@ -83,6 +83,20 @@ const World = (() => {
       return mix(mapIndex>1.5&&mapIndex<2.5?4.:0.,h,baseMask(p));
     }`
 
+  let sunGlow = null
+  // Sun glow: a soft halo with a hot core, drawn 50 km out towards the sun. Depth-tested, so hills
+  // and clouds hide it; strongest at dawn and sunset, faint through overcast, off at night.
+  function makeSunGlow() {
+    const tex = canvasTexture(128, 128, (g, W, H) => {
+      const r = g.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, W / 2)
+      for (const [x, a] of [[0, 1], [.04, .9], [.1, .42], [.25, .14], [.5, .04], [1, 0]]) r.addColorStop(x, 'rgba(255,255,255,' + a + ')')
+      g.fillStyle = r; g.fillRect(0, 0, W, H)
+    })
+    tex.wrapS = tex.wrapT = T.ClampToEdgeWrapping
+    const sp = new T.Sprite(new T.SpriteMaterial({ map: tex, transparent: true, blending: T.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false }))
+    sp.renderOrder = -5; sp.frustumCulled = false
+    return sp
+  }
   let scene, sun, hemi, terrain, water, sky, clouds, trees, stars, detailTex, cloudTex, noiseData, state = {}
   const uniforms = { mapIndex: { value: 0 }, detail: { value: null }, snowLine: { value: 1e5 }, palette: { value: [] }, time: { value: 0 }, wet: { value: 0 }, fields: { value: 0 }, forestAmt: { value: 0 }, hazeBase: { value: 0 } }
 
@@ -239,7 +253,9 @@ const World = (() => {
           // Snow: ragged line, sheds from steep faces, thin in forests.
           float sw=70.+dist*.015; float sn=smoothstep(snowLine-sw,snowLine+sw,h+(t2.g-.5)*420.+(t1.r-.5)*50.-slope*380.)*(1.-smoothstep(.5,.72,slope))*(1.-forest*.85);
           col=mix(col,palette[3]*(.93+.07*t1.r),sn);
-          if(islands){ float b=max(smoothstep(3.,9.,h+(t1.r-.5)*5.),1.-baseMask(P.xz)); col=mix(palette[4]*(.88+.2*t1.r)*(h<1.5?.78:1.),col,b); }
+          // Beach: the sand band widens with distance (so it never thins below a pixel and sparkles along
+          // far coasts) and the wet sand blends in smoothly instead of a hard 1.5 m step.
+          if(islands){ float bw=min(dist*.0012,24.); float b=max(smoothstep(3.+bw*.3,9.+bw,h+(t1.r-.5)*5.),1.-baseMask(P.xz)); col=mix(palette[4]*(.88+.2*t1.r)*mix(.78,1.,smoothstep(.8,2.2+bw*.2,h)),col,b); }
           if(mapIndex>.5&&mapIndex<1.5){
             // Canyon: banded sedimentary strata on every cliff and terrace face; varnished caprock.
             float band=h/34.+t2.g*.5+t1.r*.15, bw=.5+.5*sin(band*6.2832);
@@ -369,7 +385,11 @@ const World = (() => {
         #include <fog_pars_fragment>
         void main(){
           vec2 p=vW.xz; vec3 v=normalize(cameraPosition-vW); float dist=length(cameraPosition-vW);
-          float depth=max(0.,-terrainHeight(p));
+          // The coastline is decided here, per pixel, from the same height function as the terrain:
+          // land pixels are not drawn at all, so land and sea never compete in the depth buffer
+          // (a 1-2 m beach against the water plane flickered along every coast, worst from far away).
+          float th=terrainHeight(p); if(th>0.) discard;
+          float depth=-th;
           // Wave detail by distance band: ripples near, wind waves mid, glassy sheen far away.
           float nearK=1.-smoothstep(150.,1200.,dist), midK=1.-smoothstep(800.,7000.,dist);
           // Broad wind patches ("cat's paws"): rougher, darker zones drifting over the sea.
@@ -378,10 +398,18 @@ const World = (() => {
           vec4 d1=texture2D(detail,p/143.+vec2(time*.011,time*.006)), d2=texture2D(detail,p/47.-vec2(time*.017,-time*.01)), d3=texture2D(detail,p/11.+vec2(time*.035,time*.027));
           vec2 dn=vec2(d1.r-.5,d1.g-.5)*.22*midK+vec2(d2.r-.5,d2.b-.5)*.16*nearK+vec2(d3.g-.5,d3.r-.5)*.09*(1.-smoothstep(40.,300.,dist));
           dn*=rough;
+          // Swell: long rolling waves moving across the sea (normal-only, analytic), visible out to
+          // several km, so the whole sea moves, not just the ripples under the jet.
+          // Each wave fades out before a pixel spans a fifth of its length (no moire far away).
+          float fp=length(fwidth(p));
+          vec2 k1=vec2(.104,.03),k2=vec2(-.05,.16),k3=vec2(.21,-.09);
+          vec2 sw=k1*cos(dot(p,k1)-time*1.0)*.5*(1.-smoothstep(4.,11.,fp))+k2*cos(dot(p,k2)-time*1.25)*.28*(1.-smoothstep(2.5,7.,fp))+k3*cos(dot(p,k3)-time*1.43)*.14*(1.-smoothstep(1.8,5.,fp));
+          dn+=sw*(.6+wind*.8)*smoothstep(.5,6.,depth);
           vec3 n=normalize(vec3(dn.x,1.,dn.y));
           float NdV=max(dot(n,v),0.), F=.02+.98*pow(1.-NdV,5.);
           vec3 r=reflect(-v,n); r.y=abs(r.y);
           vec3 sky=mix(skyCol,skyTop,pow(clamp(r.y,0.,1.),.5));
+          sky+=sunColor*pow(max(dot(r,sunDir),0.),10.)*.35*(1.-night);   // the bright sky around the sun, mirrored
           // Water body: light absorbed with depth; sand shows through in the shallows.
           float clear=exp(-depth/3.);
           vec3 body=mix(deep,shallow,exp(-depth/12.)*.85);
@@ -390,11 +418,20 @@ const World = (() => {
           vec3 col=mix(body,sky,F*.9);
           // Sun: tight glints near, broad soft sun path farther out.
           vec3 h=normalize(sunDir+v); float NH=max(dot(n,h),0.);
-          col+=sunColor*(pow(NH,900.)*4.*(.4+.6*nearK)+pow(NH,90.)*.12)*(1.-night);
+          // Sun glitter: sharp glints near; farther out, many sub-pixel waves spread it into a wide,
+          // shimmering sun path (energy-normalised lobe that widens with distance).
+          float far=smoothstep(150.,6000.,dist), ex=mix(900.,70.,far);
+          float tw=mix(smoothstep(.45,.75,d3.b*.6+d2.g*.4)*1.6+.2,1.,far);   // near: twinkling points
+          col+=sunColor*(pow(NH,ex)*(ex+2.)*.0045*tw+pow(NH,40.)*.05)*(1.-night)*(1.-wind*.25);
+          // Light through the wave tops: a little turquoise where waves face the viewer.
+          col+=shallow*.12*smoothstep(.02,.12,dn.x*v.x+dn.y*v.z)*(1.-far)*(1.-night);
           // Shore: lapping foam line and wet-sand darkening; rare whitecaps only in real wind.
           float band=sin(depth*4.-time*1.3+d1.r*3.)*.5+.5;
           float foam=(1.-smoothstep(.05,1.,depth))*smoothstep(.55,.9,band*.6+d2.g*.5)*(1.-smoothstep(300.,2500.,dist))*.8;
-          foam=max(foam,(1.-smoothstep(0.,.1,depth))*.35);
+          // Waterline: at least ~2 pixels wide (fwidth) so it never thins below a pixel and sparkles as
+          // the view moves; fades out with distance, where the sandy shallows meet the beach softly.
+          float wl=max(.1,fwidth(depth)*2.2);
+          foam=max(foam,(1.-smoothstep(0.,wl,depth))*.35*(1.-smoothstep(1200.,5000.,dist)));
           float caps=smoothstep(.5,.9,wind)*smoothstep(.86,.96,d1.b*.55+d2.r*.45)*smoothstep(6.,20.,depth)*nearK*.5;
           col=mix(col,vec3(.9,.94,.95)*(1.-night*.75),clamp(foam+caps,0.,1.));
           gl_FragColor=vec4(col,1.);
@@ -404,6 +441,8 @@ const World = (() => {
         }`
     })
     Object.assign(mat.uniforms, { mapIndex: uniforms.mapIndex })
+    // Where there is sea, the water wins against the (lowered) sea floor beneath it.
+    mat.polygonOffset = true; mat.polygonOffsetFactor = -2; mat.polygonOffsetUnits = -4
     const m = new T.Mesh(new T.PlaneGeometry(2 * R, 2 * R, 1, 1).rotateX(-PI / 2), mat)
     m.frustumCulled = false
     return m
@@ -582,6 +621,8 @@ const World = (() => {
     const fogCol = new T.Color(tod.fog).lerp(new T.Color('#9aa3ab'), wx.clouds > .8 ? .4 : 0)
     scene.fog = new T.FogExp2(fogCol, .000034 * wx.fog * (map === 3 ? 1.3 : 1))
     scene.background = fogCol
+    // Jets reflect this sky: its colours, the map's ground and the sun where it really is.
+    if (typeof Models !== 'undefined' && Models.setSky) Models.setSky({ zenith: tod.sky[1], horizon: '#' + fogCol.getHexString(), ground: PALETTES[map][map === 3 ? 2 : 0], sunDir, sun: tod.light, night: tod.night, clouds: wx.clouds })
 
     terrain = makeTerrain(quality); scene.add(terrain)
     sky = makeSky()
@@ -590,6 +631,9 @@ const World = (() => {
     su.night.value = tod.night; su.cover.value = wx.clouds
     if (wx.clouds > .8) { su.zenith.value.lerp(new T.Color('#7d8792'), .7) }
     scene.add(sky)
+    if (!sunGlow) sunGlow = makeSunGlow()
+    { const low = tod.sunEl < 12, k = tod.night ? 0 : (low ? .75 : .5) * (wx.clouds > .8 ? .15 : 1 - wx.clouds * .4)
+      sunGlow.material.color.set(tod.light).multiplyScalar(k); sunGlow.visible = k > 0; sunGlow.userData.size = low ? 30000 : 22000; scene.add(sunGlow) }
     water = null
     if (map === 2) {
       water = makeWater(); scene.add(water)
@@ -615,6 +659,7 @@ const World = (() => {
     if (!terrain) return
     selectTerrain(camPos, camera)
     sky.position.copy(camPos)
+    if (sunGlow && sunGlow.visible) { sunGlow.position.copy(camPos).addScaledVector(state.sunDir, 50000); sunGlow.scale.setScalar(sunGlow.userData.size) }
     sky.material.uniforms.time.value += dt
     if (water) { water.position.set(camPos.x, 0, camPos.z); water.material.uniforms.time.value += dt }
     clouds.material.uniforms.center.value.copy(camPos)
@@ -639,6 +684,7 @@ const World = (() => {
     if (trees) { scene.remove(trees); trees.userData.dispose() }
     for (const o of [terrain, sky, water, clouds, sun, hemi]) if (o) { scene.remove(o); o.traverse(c => { if (c.isMesh) { c.geometry.dispose(); c.material.dispose() } }) }
     if (sun) scene.remove(sun.target)
+    if (sunGlow) scene.remove(sunGlow)
     terrain = sky = water = clouds = trees = null
   }
 

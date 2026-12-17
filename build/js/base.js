@@ -208,8 +208,61 @@ const Base = (() => {
     }
   }
 
+  // Baked ground shadows: the real-time shadow map only covers ~45 m around the player, so the
+  // buildings get soft shadows painted on the ground once per flight, cast along the actual sun
+  // direction (long at dawn and dusk), plus contact darkening where every wall meets the ground.
+  // One mesh with per-vertex alpha, one draw call, no per-frame cost.
+  function bakedShadows(sunDir, night) {
+    const pos = [], col = [], idx = []
+    // Each vertex sits just above whatever is under it (pavement or the grass around the buildings).
+    const v = (x, z, a) => { pos.push(x, Math.max(.09, World.heightAt(x, z) - elevation + .25), z); col.push(0, 0, 0, a); return pos.length / 3 - 1 }
+    // Convex hull (monotone chain) of 2D points.
+    const hull = pts => {
+      pts = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1])
+      const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo = [], up = []
+      for (const p of pts) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p) }
+      for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p) }
+      lo.pop(); up.pop(); return lo.concat(up)
+    }
+    // Filled polygon (alpha a) with a soft feathered rim of width f fading to 0.
+    const soft = (poly, a, f) => {
+      const n = poly.length, cx = poly.reduce((s, p) => s + p[0], 0) / n, cz = poly.reduce((s, p) => s + p[1], 0) / n
+      const c = v(cx, cz, a), inner = [], outer = []
+      for (let i = 0; i < n; i++) {
+        const p = poly[i], pr = poly[(i + n - 1) % n], nx = poly[(i + 1) % n]
+        let ex = (nx[1] - pr[1]), ez = -(nx[0] - pr[0]); const l = Math.hypot(ex, ez) || 1; ex /= l; ez /= l
+        if (ex * (p[0] - cx) + ez * (p[1] - cz) < 0) { ex = -ex; ez = -ez }
+        inner.push(v(p[0], p[1], a)); outer.push(v(p[0] + ex * f, p[1] + ez * f, 0))
+      }
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n
+        idx.push(c, inner[j], inner[i])
+        idx.push(inner[i], inner[j], outer[j], inner[i], outer[j], outer[i])
+      }
+    }
+    const el = Math.max(.07, sunDir ? sunDir.y : 1), sx = sunDir ? sunDir.x : 0, sz = sunDir ? sunDir.z : 0, hl = Math.hypot(sx, sz) || 1
+    const dark = night ? 0 : .34 * smooth(.05, .3, el) + .12   // low sun: long but fainter shadows
+    for (const b of solids) {
+      const w = b.max.x - b.min.x, d = b.max.z - b.min.z, h = b.max.y - b.min.y
+      if (w < 3 || d < 3 || h < 2) continue
+      const foot = [[b.min.x, b.min.z], [b.max.x, b.min.z], [b.max.x, b.max.z], [b.min.x, b.max.z]]
+      // Contact darkening (ambient occlusion) around the base.
+      soft(foot, night ? .22 : .3, 3 + h * .08)
+      if (dark > .13) {
+        const len = Math.min(h / el, h * 4, 70), ox = -sx / hl * len, oz = -sz / hl * len
+        soft(hull(foot.concat(foot.map(p => [p[0] + ox, p[1] + oz]))), dark, 2.5 + len * .06)
+      }
+    }
+    if (!idx.length) return
+    const g = new T.BufferGeometry()
+    g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new T.Float32BufferAttribute(col, 4)); g.setIndex(idx)
+    g.computeBoundingSphere()
+    const m = new T.Mesh(g, new T.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }))
+    m.renderOrder = 3; group.add(m)
+  }
+
   let elevation = 0
-  function build(scene, night, elev = 0) {
+  function build(scene, night, elev = 0, sunDir = null) {
     group.clear(); solids.length = 0; papi = []; elevation = elev; group.position.y = elev
     const L = RUNWAY.halfLength, W = RUNWAY.halfWidth
     // Shoulders and runway.
@@ -283,6 +336,7 @@ const Base = (() => {
     // Flat pavements lie a few cm above the terrain: bias their depth so the ground never flickers through from altitude.
     group.traverse(o => { if (o.isMesh && abs(o.rotation.x + PI / 2) < 1e-3 && !o.material.polygonOffset) { o.material.polygonOffset = true; o.material.polygonOffsetFactor = -1; o.material.polygonOffsetUnits = -2 } })
     mergeStatic()
+    bakedShadows(sunDir, night)
     scene.add(group)
   }
 
